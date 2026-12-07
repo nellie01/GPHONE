@@ -1,12 +1,12 @@
 {
-  "hash": "c2fde702b201c1b0bc995e08a7a2dd63b1801b2063f55ffbfabe4163b394287d",
-  "version": "0.3.1",
+  "hash": "a4f22f395d7eb934e449c981d38c77afba14dd9e943c9a9da89332b79777ae93",
+  "version": "0.4.0",
   "id": "roche-device-link",
   "name": "设备连接",
-  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.3.1",
+  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.4.0",
   "permissions": [
     "ui",
     "chat"
   ],
-  "description": "在私聊说「连接设备」，让角色调用工具连接本机 Intiface 并查找设备。"
+  "description": "小怪兽官方邀请预览：连接会话、查询设备在线状态，也保留本机 Intiface。"
 }

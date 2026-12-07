@@ -1,4 +1,4 @@
-/* Roche Device Link 0.3.1 — original implementation, Buttplug protocol v3. */
+/* Roche Device Link 0.4.0 — Intiface and Monster Party invitation clients. */
 (() => {
   'use strict';
   const DEFAULT_ENDPOINT = 'ws://127.0.0.1:12345/';
@@ -6,6 +6,240 @@
   const ENDPOINT_SETTING = 'roche-device-link:local-address';
   const UNREACHABLE = '没连上 Intiface Central。请确认同一台设备上的 App 已点 ▶。';
   const CONNECT_COMMAND = /^(?:请\s*)?(?:帮我\s*)?(?:重新\s*)?连接设备[。！!]*$/u;
+  const INVITE_PATH = '/play/remote/invite/session';
+  const SESSION_API = 'https://api.monsterparty.cc/play/v3/remote/session';
+  const MAX_FRAME_BYTES = 64 * 1024;
+
+  function officialInviteToken(input) {
+    let url;
+    try { url = new URL(input.trim()); } catch { throw Error('请粘贴小怪兽分享的官方邀请链接。'); }
+    const tokens = url.searchParams.getAll('token');
+    if (url.origin !== 'https://www.monsterparty.cc' || url.pathname !== INVITE_PATH ||
+        url.username || url.password || tokens.length !== 1 || !/^[A-Za-z0-9_-]{8,256}$/.test(tokens[0])) {
+      throw Error('请粘贴小怪兽的官方邀请原链接。微信跳转页需要先打开，复制到达的官方地址。');
+    }
+    return tokens[0];
+  }
+
+  function officialSocketAddress(value) {
+    const url = new URL(value);
+    const official = ['monsterparty.cc', 'monsterparty.cn'].some(domain =>
+      url.hostname === domain || url.hostname.endsWith('.' + domain));
+    if (!official || !['wss:', 'https:'].includes(url.protocol) || url.username || url.password || url.hash || url.port) {
+      throw Error('官方返回了此版本尚未识别的连接地址。');
+    }
+    url.protocol = 'wss:';
+    if (url.searchParams.get('codec_version') === '2' &&
+        (url.searchParams.get('codec') === 'pb' || url.searchParams.get('format') === 'pb')) return url.href;
+    const query = url.search.slice(1).split('&').filter(part => {
+      const key = new URLSearchParams(part).keys().next().value;
+      return key && !['codec', 'format', 'codec_version'].includes(key);
+    });
+    url.search = [...query, 'codec=pb', 'codec_version=2'].join('&');
+    return url.href;
+  }
+
+  function varint(value) {
+    const bytes = [];
+    while (value >= 128) { bytes.push(value % 128 + 128); value = Math.floor(value / 128); }
+    bytes.push(value);
+    return bytes;
+  }
+
+  function bytesField(tag, value) {
+    return [...varint(tag * 8 + 2), ...varint(value.length), ...value];
+  }
+
+  function readFields(bytes) {
+    if (!(bytes instanceof Uint8Array) || bytes.length > MAX_FRAME_BYTES) throw Error('invalid frame');
+    const fields = new Map();
+    let offset = 0;
+    function integer() {
+      let value = 0;
+      for (let i = 0; i < 10 && offset < bytes.length; i++) {
+        const byte = bytes[offset++];
+        value += (byte & 127) * 2 ** (7 * i);
+        if (byte < 128) return value;
+      }
+      throw Error('invalid integer');
+    }
+    while (offset < bytes.length) {
+      const tag = integer();
+      const number = Math.floor(tag / 8), wire = tag % 8;
+      if (number < 1 || number > 536870911) throw Error('invalid field');
+      let value;
+      if (wire === 0) value = integer();
+      else {
+        const size = wire === 2 ? integer() : wire === 1 ? 8 : wire === 5 ? 4 : -1;
+        if (size < 0 || size > bytes.length - offset) throw Error('invalid field length');
+        value = bytes.subarray(offset, offset + size);
+        offset += size;
+      }
+      if (!fields.has(number)) fields.set(number, []);
+      fields.get(number).push(value);
+    }
+    return fields;
+  }
+
+  const first = (fields, tag) => fields.get(tag)?.[0];
+  const textField = (fields, tag) => {
+    const bytes = first(fields, tag);
+    return bytes instanceof Uint8Array ? new TextDecoder('utf-8', { fatal: true }).decode(bytes) : '';
+  };
+  const nested = (fields, tag) => readFields(first(fields, tag) ?? new Uint8Array());
+
+  function guestId() {
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    let time = Date.now();
+    for (let i = 5; i >= 0; i--) { bytes[i] = time % 256; time = Math.floor(time / 256); }
+    bytes[6] = (bytes[6] & 15) | 112;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+  }
+
+  function joinFrame(id) {
+    const text = (tag, value) => bytesField(tag, new TextEncoder().encode(value));
+    return Uint8Array.from(bytesField(2, [
+      ...text(1, id), ...text(2, 'Roche 访客'), 56, 1,
+      ...text(8, id), ...text(10, 'remote-web')
+    ]));
+  }
+
+  class OfficialInviteConnection {
+    constructor({ Socket = globalThis.WebSocket, fetchSession = globalThis.fetch, changed = () => {}, makeGuestId = guestId } = {}) {
+      this.Socket = Socket; this.fetchSession = fetchSession; this.changed = changed; this.makeGuestId = makeGuestId;
+      this.status = '未添加官方邀请'; this.deviceCount = 0; this.ready = false;
+    }
+    notify(message) { this.status = message; this.changed(); }
+    setInvite(value) {
+      const token = officialInviteToken(value);
+      if (this.session) this.disconnect();
+      this.token = token;
+      this.notify('已记住邀请。现在可以在私聊里说「连接设备」。');
+    }
+    clear() {
+      this.token = null;
+      this.disconnect('已清除邀请');
+    }
+    connect() {
+      if (!this.token) return Promise.reject(Error('请先在设备连接里粘贴官方邀请。'));
+      if (this.session) return this.session.result;
+      const session = { controller: new AbortController(), guest: this.makeGuestId(), snapshotSeen: false, guestSeen: false, scene: 0 };
+      session.result = new Promise((resolve, reject) => { session.resolve = resolve; session.reject = reject; });
+      this.session = session;
+      session.deadline = setTimeout(() => this.end(session, '官方邀请连接超时，请确认邀请仍然有效。'), 12000);
+      this.notify('正在连接小怪兽官方邀请…');
+      if (this.session === session) this.open(session, this.token);
+      return session.result;
+    }
+    async open(session, token) {
+      try {
+        const url = new URL(SESSION_API);
+        url.searchParams.set('token', token);
+        const response = await this.fetchSession(url.href, {
+          signal: session.controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer'
+        });
+        if (this.session !== session) return;
+        if (!response.ok) {
+          this.end(session, '小怪兽没有接受这个邀请。请在官方 App 里生成一条新的邀请。');
+          return;
+        }
+        const payload = (await response.json())?.data;
+        if (this.session !== session) return;
+        if (!payload || typeof payload.session_id !== 'string' || !payload.session_id.trim() || typeof payload.ws_endpoint !== 'string') {
+          this.end(session, '无法读取官方会话。请确认邀请仍然有效。');
+          return;
+        }
+        session.id = payload.session_id.trim();
+        let endpoint;
+        try { endpoint = officialSocketAddress(payload.ws_endpoint); }
+        catch { this.end(session, '官方返回了此版本尚未识别的连接地址。'); return; }
+        const socket = session.socket = new this.Socket(endpoint);
+        socket.binaryType = 'arraybuffer';
+        socket.onopen = () => {
+          if (this.session !== session) return;
+          try { socket.send(joinFrame(session.guest)); session.joinSent = true; }
+          catch { this.end(session, '无法发送官方会话连接请求。'); }
+        };
+        socket.onmessage = event => this.receive(session, event.data);
+        socket.onerror = () => this.end(session, '官方会话连接失败。请确认邀请仍在开启。');
+        socket.onclose = () => this.end(session, '官方会话已断开。');
+      } catch {
+        this.end(session, '没能连接小怪兽官方服务，请稍后重试。');
+      }
+    }
+    receive(session, data) {
+      if (this.session !== session || !session.joinSent) return;
+      try {
+        if (!(data instanceof ArrayBuffer)) throw Error('nonbinary frame');
+        const event = readFields(new Uint8Array(data));
+        if (event.has(10)) {
+          session.socket.send(Uint8Array.of(106, 0)); // pong, protobuf field 13
+          clearTimeout(session.heartbeat);
+          session.heartbeat = setTimeout(() => this.end(session, '已断开：小怪兽会话没有继续回应。'), 6000);
+        } else if (event.has(1)) {
+          const error = nested(event, 1);
+          if (!this.ready || first(error, 3) === 1) this.end(session, '小怪兽未接受会话，或会话已经结束。');
+        } else if (event.has(3)) {
+          const snapshot = nested(event, 3);
+          if (textField(snapshot, 1) !== session.id) { this.end(session, '官方返回的会话与邀请不匹配。'); return; }
+          session.snapshotSeen = true;
+          session.scene = first(snapshot, 2) || 0;
+          this.participants(session, snapshot, 5, 6);
+        } else if (event.has(2)) {
+          this.participants(session, nested(event, 2), 1, 2);
+        } else if (event.has(4)) {
+          session.scene = first(event, 4);
+        } else if (event.has(7) && session.snapshotSeen) {
+          this.deviceCount = nested(event, 7).get(1)?.length || 0;
+        }
+        if (this.session !== session) return;
+        if (session.scene === 3 || session.scene === 4) { this.end(session, '官方邀请已结束。'); return; }
+        if (session.snapshotSeen && session.guestSeen) {
+          if (!this.ready) {
+            clearTimeout(session.deadline);
+            if (!session.heartbeat) {
+              session.heartbeat = setTimeout(() => this.end(session, '已断开：小怪兽会话没有继续回应。'), 6000);
+            }
+            this.ready = true;
+            session.resolve();
+          }
+          const status = this.deviceCount ? `官方会话已连接，设备在线：${this.deviceCount}。` : '官方会话已连接，等待设备上线。';
+          if (status !== this.status) this.notify(status);
+        }
+      } catch {
+        this.end(session, '官方会话返回了此版本无法识别的消息。');
+      }
+    }
+    participants(session, fields, senderTag, receiverTag) {
+      if (fields.has(senderTag)) this.deviceCount = nested(fields, senderTag).get(9)?.length || 0;
+      if (fields.has(receiverTag)) session.guestSeen = textField(nested(fields, receiverTag), 1) === session.guest;
+      if (this.ready && !session.guestSeen) this.end(session, '官方会话已移除本次连接。');
+    }
+    disconnect(message = '官方邀请已断开') {
+      const session = this.session;
+      if (session) this.end(session, message, true);
+      else this.notify(message);
+    }
+    end(session, message, leave = false) {
+      if (this.session !== session) return;
+      this.session = null; this.ready = false; this.deviceCount = 0;
+      clearTimeout(session.deadline); clearTimeout(session.heartbeat);
+      session.controller.abort();
+      const socket = session.socket;
+      if (socket) {
+        socket.onopen = socket.onclose = socket.onerror = socket.onmessage = null;
+        if (leave && session.joinSent && socket.readyState === 1) {
+          try { socket.send(Uint8Array.of(26, 0)); } catch {} // leave, protobuf field 3
+        }
+        socket.close();
+      }
+      this.notify(message);
+      session.reject(Error(message));
+    }
+  }
+
   class ConnectionError extends Error {
     constructor(code, message) { super(message); this.code = code; }
   }
@@ -188,8 +422,9 @@
     }
   }
   class ConnectionDiagnostics {
-    constructor(link, changed = () => {}, now = () => new Date().toISOString()) {
+    constructor(link, changed = () => {}, now = () => new Date().toISOString(), official = null) {
       this.link = link; this.changed = changed; this.now = now;
+      this.official = official;
       this.records = []; this.nextId = 1;
     }
     snapshot() {
@@ -199,7 +434,9 @@
       transport: 'intiface-local', bridgeConnected: link.ready,
       scanning: link.scanning,
       devices: [...link.devices.values()].map(d => ({ name: d.DeviceName, index: d.DeviceIndex })),
-      officialInviteConnected: false, automaticMotionAvailable: false,
+      officialInviteConfigured: Boolean(this.official?.token), officialInviteConnected: Boolean(this.official?.ready),
+      officialDeviceCount: this.official?.ready ? this.official.deviceCount : 0,
+      officialStatus: this.official?.status || '', automaticMotionAvailable: false,
       devicePhysicalStateVerified: false, status: link.status
       };
     }
@@ -209,25 +446,48 @@
       if (this.records.length > 40) this.records.shift();
       this.changed(); return record;
     }
-    finish(record, outcome) {
-      record.state = outcome; record.finishedAt = this.now(); this.changed();
+    finish(record, outcome, detail) {
+      record.state = outcome; record.finishedAt = this.now();
+      if (detail) record.detail = detail;
+      this.changed();
       return { ...record, source: 'plugin-tool-handler' };
     }
   }
-  function chatExtension(link, diagnostics = new ConnectionDiagnostics(link)) {
+  function chatExtension(link, diagnostics = new ConnectionDiagnostics(link), official = diagnostics.official) {
     const snapshot = () => diagnostics.snapshot();
     let connecting;
+    const canConnect = context => context?.conversationType === 'direct' && CONNECT_COMMAND.test(String(context.latestUserMessage || '').trim());
+    const officialTools = official ? [{
+      id: 'connect_official_invite',
+      description: '用户在私聊说「连接设备」时，使用已在设备连接页面添加的小怪兽官方邀请并查询设备在线状态。无需 Intiface。',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      async execute(_params, context) {
+        const record = diagnostics.begin('connect_official_invite');
+        const result = (ok, reason, message) => ({ ...snapshot(), ok, reason,
+          receipt: diagnostics.finish(record, ok ? 'connected' : 'failed', message) });
+        if (!canConnect(context)) return result(false, 'explicit_request_required', '请在私聊里说「连接设备」。');
+        try {
+          await official.connect();
+          return result(official.ready, official.ready ? undefined : 'invite_disconnected', official.status);
+        } catch {
+          return result(false, official.token ? 'invite_connection_failed' : 'invite_not_configured',
+            official.token ? official.status : '请先在设备连接页面添加官方邀请。');
+        }
+      }
+    }] : [];
     return {
       scope: { conversationTypes: ['direct'] },
       contextProvider() {
-        return '【设备连接插件】用户在私聊里说「连接设备」时，立即调用 connect_intiface 发起本机连接。不要先让用户打开插件面板或再确认。'
-          + '有 scanning=true 时说明正在查找；有 bridgeConnected=true 仅说明连上了 Intiface；用 devices 判断发现了哪些设备。失败时复述 status。get_connection_status 查询状态，stop_devices 请求停止。'
-          + '本版未连接小怪兽官方邀请，也不能自动启动设备。以下只是上下文中的本地状态快照，不代表调用过工具。'
+        const route = official?.token ? '调用 connect_official_invite，按工具返回的 officialStatus 和 officialDeviceCount 回复。'
+          : '已有 Intiface 时可调用 connect_intiface。如果用户要用小怪兽官方邀请，引导用户到设备连接页面粘贴链接，别要求发到聊天。';
+        return '【设备连接插件】用户在私聊说「连接设备」时，' + route
+          + 'Intiface 的 scanning=true 表示正在搜索。bridgeConnected=true 表示连上了 Intiface。get_connection_status 查询两种线路；stop_devices 仅用于本机 Intiface。'
+          + '官方邀请只查询会话和设备在线状态。以下是本地状态快照，不代表调用过工具。'
           + '只有执行工具才会生成带编号和时间的 receipt；界面可核对该记录。不得编造 receipt 或声称重新查询了硬件。停止请求确认不等于物理停止验证。'
           + JSON.stringify(snapshot());
       },
       tools: [
-        { id: 'get_connection_status', description: '查询设备连接插件的真实状态。不建立连接、不执行动作；官方邀请线路尚未接入。',
+        { id: 'get_connection_status', description: '查询本机 Intiface 和小怪兽官方邀请的状态。不建立连接或启动设备。',
           parameters: { type: 'object', properties: {}, additionalProperties: false },
           execute() {
             const record = diagnostics.begin('get_connection_status');
@@ -252,9 +512,10 @@
             const record = diagnostics.begin('connect_intiface');
             const result = (state, reason) => ({ ...snapshot(), ok: state === 'connected', reason,
               receipt: diagnostics.finish(record, state) });
-            if (context?.conversationType !== 'direct' || !CONNECT_COMMAND.test(String(context.latestUserMessage || '').trim())) {
+            if (!canConnect(context)) {
               return result('failed', 'explicit_request_required');
             }
+            if (official?.token) return result('failed', 'official_invite_preferred');
             if (!connecting) {
               connecting = (async () => {
                 if (!link.ready) await link.connectPreferred({ fromChat: true });
@@ -270,14 +531,19 @@
             } catch (error) {
               return result('failed', error.code || 'bridge_disconnected');
             }
-          } }
+          } },
+        ...officialTools
       ]
     };
   }
-  if (typeof module !== 'undefined' && module.exports) { module.exports = { DeviceLink, ConnectionDiagnostics, chatExtension }; return; }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { DeviceLink, ConnectionDiagnostics, OfficialInviteConnection, chatExtension };
+    return;
+  }
   if (!window.RochePlugin?.register) return;
   let root, watchingPage = false;
   const link = new DeviceLink(window.WebSocket, () => update());
+  const official = new OfficialInviteConnection({ Socket: window.WebSocket, fetchSession: (...args) => window.fetch(...args), changed: () => update() });
   try {
     const savedAddress = window.localStorage?.getItem(ENDPOINT_SETTING);
     if (savedAddress) link.preferredEndpoint = DeviceLink.endpoint(savedAddress);
@@ -286,11 +552,12 @@
     link.preferredEndpoint = DeviceLink.endpoint(value.trim());
     try { window.localStorage?.setItem(ENDPOINT_SETTING, link.preferredEndpoint); } catch {}
   }
-  const diagnostics = new ConnectionDiagnostics(link, () => update());
+  const diagnostics = new ConnectionDiagnostics(link, () => update(), undefined, official);
   const run = fn => Promise.resolve().then(fn).catch(error => link.notify(error.message));
   function update() {
-    if (watchingPage !== Boolean(link.ws)) {
-      watchingPage = Boolean(link.ws);
+    const shouldWatch = Boolean(link.ws || official.session);
+    if (watchingPage !== shouldWatch) {
+      watchingPage = shouldWatch;
       const method = watchingPage ? 'addEventListener' : 'removeEventListener';
       document[method]('visibilitychange', hidden);
       window[method]('pagehide', leaving);
@@ -298,12 +565,15 @@
     }
     if (!root) return;
     root.querySelector('[data-status]').textContent = link.status;
-    root.querySelector('[data-summary]').textContent = `本机桥接：${link.ready ? '已连接' : '未连接'} · 桥接报告的设备：${link.devices.size} · 官方邀请：未接入`;
+    root.querySelector('[data-summary]').textContent = `本机桥接：${link.ready ? '已连接' : '未连接'} · 桥接报告的设备：${link.devices.size}`;
+    root.querySelector('[data-official-status]').textContent = official.status;
+    root.querySelector('[data-official-connect]').disabled = !official.token || Boolean(official.session);
+    root.querySelector('[data-official-clear]').disabled = !official.token;
     const records = root.querySelector('[data-records]'); records.replaceChildren();
-    const labels = { running: '正在执行', connected: '已连接到 Intiface', completed: '查询完成', acknowledged: '服务器已确认请求', failed: '未成功' };
+    const labels = { running: '正在执行', connected: '已连接', completed: '查询完成', acknowledged: '服务器已确认请求', failed: '未成功' };
     for (const record of [...diagnostics.records].reverse()) {
       const item = document.createElement('li');
-      item.textContent = `#${record.id} ${record.tool} · ${labels[record.state]} · ${record.finishedAt || record.startedAt}`;
+      item.textContent = `#${record.id} ${record.tool} · ${labels[record.state]} · ${new Date(record.finishedAt || record.startedAt).toLocaleTimeString()}${record.detail ? ' · ' + record.detail : ''}`;
       records.append(item);
     }
     root.querySelector('[data-no-records]').hidden = diagnostics.records.length > 0;
@@ -330,23 +600,42 @@
     root.querySelector('[data-watchdog]').textContent = link.ready
       ? (link.maxPingTime > 0 ? `服务器心跳超时：${link.maxPingTime} 毫秒` : '服务器未启用心跳超时保护，动作测试不可用') : '';
   }
-  function hidden() { if (document.hidden && link.ws) run(() => link.disconnect()); }
-  function leaving() { link.fail('页面已关闭；请确认设备状态'); }
+  function hidden() {
+    if (!document.hidden) return;
+    if (official.session) official.disconnect('Roche 切到后台，官方邀请已断开。');
+    if (link.ws) run(() => link.disconnect());
+  }
+  function leaving() {
+    if (official.session) official.clear();
+    if (link.ws) link.fail('页面已关闭；请确认设备状态');
+  }
   window.RochePlugin.register({
-    id: 'roche-device-link', name: '设备连接', version: '0.3.1',
+    id: 'roche-device-link', name: '设备连接', version: '0.4.0',
     chat: chatExtension(link, diagnostics),
     apps: [{ id: 'roche-device-link-app', name: '设备连接', icon: 'bluetooth',
       mount(container) {
         root = container;
         root.innerHTML = `<style>.rdl{padding:20px;font:15px/1.6 system-ui;color:#202534;background:#f5f7fa;min-height:100%;box-sizing:border-box}.rdl h2{margin:0 0 8px}.rdl p{overflow-wrap:anywhere}.rdl button,.rdl input{font:inherit;border:1px solid #c9d1de;border-radius:12px;padding:10px;margin:4px 4px 4px 0;max-width:100%;box-sizing:border-box}.rdl input{width:100%}.rdl button{background:white;color:#202534}.rdl button:disabled{opacity:.45}.rdl .stop{background:#ad2337;color:white;width:100%;font-weight:700}.rdl section{padding:14px;background:white;border-radius:14px;margin-top:12px}.rdl small{color:#586475}</style>
-          <main class="rdl"><h2>设备连接</h2><small>0.3.1 · 在聊天里说「连接设备」</small>
-          <p data-summary></p>
+          <main class="rdl"><h2>设备连接</h2><small>0.4.0</small>
+          <section><h3>小怪兽官方邀请</h3>
+          <p data-official-status role="status" aria-live="polite"></p>
+          <label>在这里粘贴官方邀请链接<input data-invite type="password" autocomplete="off" spellcheck="false"></label>
+          <button data-invite-save>添加邀请</button><button data-official-connect>连接邀请</button><button data-official-clear>清除并断开</button>
+          <small>添加后，可以回私聊说「连接设备」。此线路使用小怪兽官方 App，无需 Intiface。邀请仅保留在本次页面中。</small></section>
           <section><h3>工具调用记录</h3><p data-no-records>本次加载还没有工具调用。角色回复文字不代表执行了工具。</p><ol data-records></ol><small>仅记录最近 40 次插件工具执行；刷新 Roche 后清空。这里不证明设备有物理响应。</small></section>
+          <details><summary>本机 Intiface</summary><p data-summary></p>
           <p data-status role="status" aria-live="polite"></p><label>本机连接地址<input data-address spellcheck="false"></label>
           <button data-connect>连接</button><button data-disconnect>断开</button><button data-scan>扫描 10 秒</button><button data-refresh>刷新设备</button>
           <p data-watchdog></p><button class="stop" data-stop>停止全部设备</button><div data-devices></div>
           <p>聊天发起的连接会在 Roche 前台时保持。切到后台时会断开。进行手动测试时，离开此页面也会尝试停止并断开。</p>
-          <small>需要先在同一部设备启动 Intiface Central。尚未接入小怪兽官方邀请。</small></main>`;
+          <small>仅在使用本机连接时需要 Intiface Central。</small></details></main>`;
+        const invite = root.querySelector('[data-invite]');
+        root.querySelector('[data-invite-save]').onclick = () => {
+          try { official.setInvite(invite.value); invite.value = ''; }
+          catch (error) { official.notify(error.message); }
+        };
+        root.querySelector('[data-official-connect]').onclick = () => official.connect().catch(() => {});
+        root.querySelector('[data-official-clear]').onclick = () => { invite.value = ''; official.clear(); };
         const address = root.querySelector('[data-address]');
         address.value = link.preferredEndpoint;
         address.onchange = () => run(() => saveAddress(address.value));

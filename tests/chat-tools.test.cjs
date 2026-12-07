@@ -39,8 +39,8 @@ test('browser registration exposes verified Roche tools without network activity
   class Socket { constructor() { connections++; } }
   const sandbox = { window: { WebSocket: Socket, RochePlugin: { register(value) { definition = value; } } } };
   vm.runInNewContext(fs.readFileSync(require.resolve('../device-link.js'), 'utf8'), sandbox, { timeout: 1000 });
-  assert.equal(definition.version, '0.3.1');
-  assert.equal(definition.chat.tools.length, 3);
+  assert.equal(definition.version, '0.4.0');
+  assert.equal(definition.chat.tools.length, 4);
   assert.equal(definition.chat.tools[0].execute().bridgeConnected, false);
   assert.equal(connections, 0);
 });
@@ -118,7 +118,7 @@ test('mounted UI displays records produced while app was closed', () => {
   definition.apps[0].mount(container);
   assert.equal(elements.get('[data-no-records]').hidden, true);
   assert.match(elements.get('[data-records]').children[0].textContent, /#1 get_connection_status/);
-  assert.match(elements.get('[data-summary]').textContent, /官方邀请：未接入/);
+  assert.equal(elements.get('[data-official-status]').textContent, '未添加官方邀请');
   definition.chat.tools[0].execute();
   assert.equal(elements.get('[data-records]').children.length, 2);
 });
