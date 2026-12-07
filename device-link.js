@@ -1,4 +1,4 @@
-/* Roche Device Link 0.5.0 — Intiface and Monster Party invitation clients. */
+/* Roche Device Link 0.5.1 — Intiface and Monster Party invitation clients. */
 (() => {
   'use strict';
   const DEFAULT_ENDPOINT = 'ws://127.0.0.1:12345/';
@@ -12,6 +12,7 @@
   const TEST_WINDOW_MS = 30000;
   const TEST_DURATION_MS = 600;
   const TEST_PWM = 10;
+  const TEST_REQUEST = /^测试设备(?:\s+([A-Fa-f0-9]{6}))?[。！!]*$/u;
 
   function officialInviteToken(input) {
     let url;
@@ -355,24 +356,28 @@
       const target = this.testTarget();
       if (!target || this.activeTest) throw Error(this.testAvailability() || '已有测试正在执行。');
       this.clearTestArm();
-      this.testArm = { session: target.session, fingerprint: target.fingerprint, expires: Date.now() + TEST_WINDOW_MS };
+      const bytes = globalThis.crypto.getRandomValues(new Uint8Array(3));
+      const code = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+      const command = '测试设备 ' + code;
+      this.testArm = { session: target.session, fingerprint: target.fingerprint, expires: Date.now() + TEST_WINDOW_MS, command };
       this.testArm.timer = setTimeout(() => {
         this.clearTestArm();
         this.testStatus = '授权已过期。';
         this.changed();
       }, TEST_WINDOW_MS);
-      this.testStatus = '已授权一次。请在 30 秒内对角色说「测试设备」。';
+      this.testStatus = '已授权一次。请在 30 秒内把这条指令发到私聊。';
       this.changed();
     }
     clearTestArm() {
       clearTimeout(this.testArm?.timer);
       this.testArm = null;
     }
-    startTest() {
+    startTest(command) {
       const target = this.testTarget(), arm = this.testArm;
       if (!target) throw Error(this.testAvailability());
-      if (this.activeTest || !arm || arm.session !== target.session || arm.fingerprint !== target.fingerprint || Date.now() >= arm.expires) {
-        throw Error('请先在「设备连接」里点「授权一次测试」。');
+      if (this.activeTest || !arm || arm.command !== command || arm.session !== target.session ||
+          arm.fingerprint !== target.fingerprint || Date.now() >= arm.expires) {
+        throw Error('请先点「授权一次测试」，并发送当前生成的完整测试指令。');
       }
       this.clearTestArm();
       const { session, device, fingerprint } = target;
@@ -636,7 +641,7 @@
       officialDeviceCount: this.official?.ready && this.official.deviceCountKnown ? this.official.deviceCount : 0,
       officialTestAvailable: Boolean(this.official?.testTarget()),
       officialTestArmed: Boolean(this.official?.testArm && Date.now() < this.official.testArm.expires),
-      officialStatus: this.official?.status || '', automaticMotionAvailable: false,
+      officialStatus: this.official?.status || '',
       devicePhysicalStateVerified: false, status: link.status
       };
     }
@@ -655,8 +660,35 @@
   }
   function chatExtension(link, diagnostics = new ConnectionDiagnostics(link), official = diagnostics.official) {
     const snapshot = () => diagnostics.snapshot();
-    let connecting;
+    let connecting, latestTest;
     const canConnect = context => context?.conversationType === 'direct' && CONNECT_COMMAND.test(String(context.latestUserMessage || '').trim());
+    const testRequest = context => context?.conversationType === 'direct'
+      ? TEST_REQUEST.exec(String(context.latestUserMessage || '').trim()) : null;
+    function testFailure(message) {
+      const record = diagnostics.begin('test_official_device');
+      return { testCommandSent: false, deviceResponded: null, message, receipt: diagnostics.finish(record, 'failed', message) };
+    }
+    function executeTest(context) {
+      const match = testRequest(context);
+      if (!match?.[1]) return Promise.resolve(testFailure('请把「授权一次测试」后生成的完整指令发到私聊。'));
+      const command = '测试设备 ' + match[1].toUpperCase();
+      const conversation = context.conversationId;
+      if (latestTest?.command === command && latestTest.conversation === conversation) return latestTest.result;
+      if (official.testArm?.command !== command) {
+        return Promise.resolve(testFailure('这条测试指令已经使用或过期，请重新授权。'));
+      }
+      const record = diagnostics.begin('test_official_device');
+      const result = (async () => {
+        try {
+          const sent = await official.startTest(command);
+          return { ...sent, receipt: diagnostics.finish(record, sent.testCommandSent && !sent.interrupted ? 'sent' : 'failed', sent.message) };
+        } catch (error) {
+          return { testCommandSent: false, deviceResponded: null, message: error.message, receipt: diagnostics.finish(record, 'failed', error.message) };
+        }
+      })();
+      latestTest = { command, conversation, result };
+      return result;
+    }
     const officialTools = official ? [{
       id: 'connect_official_invite',
       description: '用户在私聊说「连接设备」时，使用已在设备连接页面添加的小怪兽官方邀请并查询设备在线状态。无需 Intiface。',
@@ -678,30 +710,23 @@
       }
     }, {
       id: 'test_official_device',
-      description: '用户已在设备连接面板授权一次，并在私聊说「测试设备」时，发一次固定时长的低档震动测试。此工具不能设置强度、重复次数或伸缩动作。',
+      description: '获取当前一次性测试指令的结果。私聊发送完整指令后，插件会执行一次已授权的震动测试。重复调用只返回该次结果。',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
-      async execute(_params, context) {
-        const record = diagnostics.begin('test_official_device');
-        if (context?.conversationType !== 'direct' || !/^(?:请\s*)?(?:帮我\s*)?测试设备[。！!]*$/u.test(String(context.latestUserMessage || '').trim())) {
-          const message = '请在私聊里说「测试设备」。';
-          return { testCommandSent: false, deviceResponded: null, message, receipt: diagnostics.finish(record, 'failed', message) };
-        }
-        try {
-          const result = await official.startTest();
-          return { ...result, receipt: diagnostics.finish(record, result.testCommandSent && !result.interrupted ? 'sent' : 'failed', result.message) };
-        } catch (error) {
-          return { testCommandSent: false, deviceResponded: null, message: error.message, receipt: diagnostics.finish(record, 'failed', error.message) };
-        }
-      }
+      execute(_params, context) { return executeTest(context); }
     }] : [];
     return {
       scope: { conversationTypes: ['direct'] },
+      async preflight(context) {
+        if (!official || !testRequest(context)) return '';
+        const result = await executeTest(context);
+        return '【设备连接插件 · 本次测试结果 #' + result.receipt.id + '】' + result.message + ' 请按此结果回复，无需再次执行。';
+      },
       contextProvider() {
         const route = official?.token ? '调用 connect_official_invite，按工具返回的 officialStatus 和 officialVisitorName 回复。服务器确认访客在线不等于知道邀请方的 App 显示了什么。只有 officialDeviceCountKnown=true 时才能引用设备数量。'
           : '已有 Intiface 时可调用 connect_intiface。如果用户要用小怪兽官方邀请，引导用户到设备连接页面粘贴链接，别要求发到聊天。';
         return '【设备连接插件】用户在私聊说「连接设备」时，' + route
           + 'Intiface 的 scanning=true 表示正在搜索。bridgeConnected=true 表示连上了 Intiface。get_connection_status 查询两种线路；stop_devices 仅用于本机 Intiface。'
-          + '用户说「测试设备」时调用 test_official_device，并按工具的 message 说明结果。该工具只执行一次需授权的短测试。不要说设备已经动了或已经停止，实际反应由用户确认。以下是本地状态快照，不代表调用过工具。'
+          + '官方线路支持用户授权的一次短测试。用户发送面板生成的完整指令后，插件直接处理并提供本次结果。只有发送了指令才能说已发送，实际反应由用户确认。以下是本地状态快照，不代表调用过工具。'
           + '只有执行工具才会生成带编号和时间的 receipt；界面可核对该记录。不得编造 receipt 或声称重新查询了硬件。停止请求确认不等于物理停止验证。'
           + JSON.stringify(snapshot());
       },
@@ -795,6 +820,8 @@
     root.querySelector('[data-test-authorize]').disabled = Boolean(unavailable || official.activeTest);
     root.querySelector('[data-test-cancel]').disabled = !(official.testArm || official.activeTest);
     root.querySelector('[data-test-status]').textContent = official.testStatus || unavailable;
+    root.querySelector('[data-test-command]').textContent = official.testArm?.command || '';
+    root.querySelector('[data-test-copy]').disabled = !official.testArm;
     const records = root.querySelector('[data-records]'); records.replaceChildren();
     const labels = { running: '正在执行', pending: '正在确认', connected: '已连接', completed: '查询完成', acknowledged: '服务器已确认请求', sent: '已发送', failed: '未成功' };
     for (const record of [...diagnostics.records].reverse()) {
@@ -839,13 +866,13 @@
     if (link.ws) link.fail('页面已关闭；请确认设备状态');
   }
   window.RochePlugin.register({
-    id: 'roche-device-link', name: '设备连接', version: '0.5.0',
+    id: 'roche-device-link', name: '设备连接', version: '0.5.1',
     chat: chatExtension(link, diagnostics),
     apps: [{ id: 'roche-device-link-app', name: '设备连接', icon: 'bluetooth',
       mount(container) {
         root = container;
         root.innerHTML = `<style>.rdl{padding:20px;font:15px/1.6 system-ui;color:#202534;background:#f5f7fa;min-height:100%;box-sizing:border-box}.rdl h2{margin:0 0 8px}.rdl p{overflow-wrap:anywhere}.rdl button,.rdl input{font:inherit;border:1px solid #c9d1de;border-radius:12px;padding:10px;margin:4px 4px 4px 0;max-width:100%;box-sizing:border-box}.rdl input{width:100%}.rdl button{background:white;color:#202534}.rdl button:disabled{opacity:.45}.rdl .stop{background:#ad2337;color:white;width:100%;font-weight:700}.rdl section{padding:14px;background:white;border-radius:14px;margin-top:12px}.rdl small{color:#586475}</style>
-          <main class="rdl"><h2>设备连接</h2><small>0.5.0</small>
+          <main class="rdl"><h2>设备连接</h2><small>0.5.1</small>
           <section><h3>小怪兽官方邀请</h3>
           <p data-official-status role="status" aria-live="polite"></p>
           <p data-official-visitor></p>
@@ -853,8 +880,8 @@
           <button data-invite-save>添加邀请</button><button data-official-connect>连接邀请</button><button data-official-clear>清除并断开</button>
           <small>添加后，可以回私聊说「连接设备」。切到别的 App 后，回 Roche 会尝试恢复仍有效的邀请。</small></section>
           <section><h3>短震动测试</h3><p data-test-status role="status" aria-live="polite"></p>
-          <button data-test-authorize>授权一次测试</button><button data-test-cancel>取消或停止测试</button>
-          <small>先把设备放在桌上，确保能按到实体开关。授权后回私聊说「测试设备」。</small></section>
+          <button data-test-authorize>授权一次测试</button><button data-test-copy>复制测试指令</button><button data-test-cancel>取消或停止测试</button>
+          <p data-test-command></p><small>先把设备放在桌上，确保能按到实体开关。授权后，把复制的完整指令发到私聊。</small></section>
           <section><h3>工具调用记录</h3><p data-no-records>本次加载还没有工具调用。角色回复文字不代表执行了工具。</p><ol data-records></ol><small>仅记录最近 40 次插件工具执行；刷新 Roche 后清空。这里不证明设备有物理响应。</small></section>
           <details><summary>本机 Intiface</summary><p data-summary></p>
           <p data-status role="status" aria-live="polite"></p><label>本机连接地址<input data-address spellcheck="false"></label>
@@ -874,6 +901,16 @@
           try { official.armTest(); } catch (error) { official.testStatus = error.message; update(); }
         };
         root.querySelector('[data-test-cancel]').onclick = () => { official.cancelTest('已取消测试。'); update(); };
+        root.querySelector('[data-test-copy]').onclick = async () => {
+          const arm = official.testArm;
+          if (!arm) return;
+          let message;
+          try {
+            await window.navigator.clipboard.writeText(arm.command);
+            message = '已复制，粘贴到私聊发送即可。';
+          } catch { message = '自动复制失败。请手动复制下方完整指令。'; }
+          if (official.testArm === arm) { official.testStatus = message; update(); }
+        };
         const address = root.querySelector('[data-address]');
         address.value = link.preferredEndpoint;
         address.onchange = () => run(() => saveAddress(address.value));

@@ -10,7 +10,8 @@ test('status tool reports disconnected and cannot claim official connectivity', 
   const result = chat.tools[0].execute();
   assert.equal(result.bridgeConnected, false);
   assert.equal(result.officialInviteConnected, false);
-  assert.equal(result.automaticMotionAvailable, false);
+  assert.equal(result.officialTestAvailable, false);
+  assert.equal('automaticMotionAvailable' in result, false);
   assert.deepEqual(chat.scope.conversationTypes, ['direct']);
 });
 test('stop tool does not claim success while disconnected', async () => {
@@ -39,7 +40,7 @@ test('browser registration exposes verified Roche tools without network activity
   class Socket { constructor() { connections++; } }
   const sandbox = { window: { WebSocket: Socket, RochePlugin: { register(value) { definition = value; } } } };
   vm.runInNewContext(fs.readFileSync(require.resolve('../device-link.js'), 'utf8'), sandbox, { timeout: 1000 });
-  assert.equal(definition.version, '0.5.0');
+  assert.equal(definition.version, '0.5.1');
   assert.equal(definition.chat.tools.length, 5);
   assert.equal(definition.chat.tools[0].execute().bridgeConnected, false);
   assert.equal(connections, 0);

@@ -1,12 +1,12 @@
 {
-  "hash": "c91a8afbd85f6dc4efb1952972496bf39b962c7fac9330d9eb8dae75bb92be91",
-  "version": "0.5.0",
+  "hash": "551b0d3a27b3a81fb8c7c6ca565b5210e8380fba27d08c59d811d286320c7805",
+  "version": "0.5.1",
   "id": "roche-device-link",
   "name": "设备连接",
-  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.5.0",
+  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.5.1",
   "permissions": [
     "ui",
     "chat"
   ],
-  "description": "通过官方邀请连接小怪兽，支持设备在线查询及需用户单次授权的短震动测试。"
+  "description": "通过官方邀请连接小怪兽并发送一次性授权的短震动测试，插件直接处理测试指令。"
 }

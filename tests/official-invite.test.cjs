@@ -208,6 +208,7 @@ test('a silently stalled socket gets one foreground reconnect', async t => {
 });
 
 const testContext = { ...direct, latestUserMessage: '测试设备' };
+const armedContext = connection => ({ ...testContext, conversationId: 'direct-1', latestUserMessage: connection.testArm.command });
 const component = (type, enabled = true) => field(5, [...text(1, type), ...(enabled ? [16, 1] : [])]);
 const remoteDevice = (type = 'vib', connected = true) => [8, 7,
   ...component('stretch'), ...component(type), ...component('__mp_device_connected__', connected)];
@@ -225,13 +226,18 @@ async function readyForTest(options = {}) {
 
 test('one chat test sends only the reported vibration channel and requests stop after 600 ms', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const { connection, sockets, testTool } = await readyForTest();
+  const { connection, sockets, testTool, chat } = await readyForTest();
   const socket = sockets[0];
   try {
     assert.equal((await testTool.execute({}, testContext)).testCommandSent, false);
     connection.armTest();
     assert.equal((await testTool.execute({}, direct)).testCommandSent, false);
-    const result = testTool.execute({ speed: 99, duration: 50000 }, testContext);
+    const authorized = armedContext(connection);
+    assert.match(await chat.preflight(testContext), /完整指令/);
+    assert.equal(socket.sent.length, 1);
+    assert.equal(await chat.preflight({ ...authorized, conversationType: 'group' }), '');
+    const preflight = chat.preflight(authorized);
+    const result = testTool.execute({ speed: 99, duration: 50000 }, authorized);
     const motion = field(4, [8, 7, ...field(2, [0, 10])]);
     assert.deepEqual(socket.sent.slice(1), [motion]);
     t.mock.timers.tick(599);
@@ -242,7 +248,12 @@ test('one chat test sends only the reported vibration channel and requests stop 
     assert.equal(completed.testCommandSent, true);
     assert.equal(completed.stopRequestSent, true);
     assert.equal(completed.deviceResponded, null);
-    assert.equal((await testTool.execute({}, testContext)).testCommandSent, false);
+    assert.match(await preflight, /已发送停止请求/);
+    assert.equal((await testTool.execute({}, authorized)).receipt.id, completed.receipt.id);
+    assert.equal(socket.sent.length, 4, 'replaying the same command returns its receipt without sending again');
+    connection.armTest();
+    await chat.preflight(authorized);
+    assert.equal(socket.sent.length, 4, 'an old command cannot consume a new authorization');
   } finally { connection.clear(); }
 });
 
@@ -262,7 +273,7 @@ test('switching to the background interrupts the test and requests an immediate 
   const { connection, sockets, testTool } = await readyForTest();
   try {
     connection.armTest();
-    const result = testTool.execute({}, testContext);
+    const result = testTool.execute({}, armedContext(connection));
     connection.setForeground(false);
     assert.deepEqual(sockets[0].sent.slice(-2), [field(4, [8, 7, ...field(2, [0, 0])]), [50, 0]]);
     const interrupted = await result;
@@ -276,7 +287,7 @@ test('socket loss after a command does not report that the device stopped', asyn
   const { connection, sockets, testTool } = await readyForTest();
   try {
     connection.armTest();
-    const result = testTool.execute({}, testContext);
+    const result = testTool.execute({}, armedContext(connection));
     sockets[0].drop();
     const failed = await result;
     assert.equal(failed.testCommandSent, true);
