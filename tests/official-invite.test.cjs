@@ -20,6 +20,7 @@ function fixture({ endpoint = 'wss://relay.monsterparty.cc/session?auth=a%20b', 
     send(bytes) { this.sent.push(Array.from(bytes)); }
     receive(bytes) { this.onmessage?.({ data: Uint8Array.from(bytes).buffer }); }
     close() { this.readyState = 3; }
+    drop() { this.close(); this.onclose?.(); }
   }
   const connection = new OfficialInviteConnection({
     Socket: FakeSocket, makeGuestId: () => guestId,
@@ -104,5 +105,89 @@ test('expired invitations do not open a socket', async () => {
   const result = await tool.execute({}, direct);
   assert.equal(result.officialInviteConnected, false);
   assert.equal(sockets.length, 0);
-  assert.match(result.officialStatus, /新的邀请/);
+  assert.match(result.officialStatus, /新邀请/);
+});
+
+async function connectFixture() {
+  const setup = fixture();
+  setup.connection.setInvite(invite);
+  const joined = setup.connection.connect();
+  await new Promise(setImmediate);
+  const socket = setup.sockets[0];
+  socket.open(); socket.receive(snapshot('session-1', guestId));
+  await joined;
+  return setup;
+}
+
+test('a brief switch away sends no leave and requires a fresh response on return', async () => {
+  const { connection, sockets, chat } = await connectFixture();
+  try {
+    const socket = sockets[0];
+    socket.receive(field(7, field(1, [8, 7])));
+    assert.equal(chat.tools[0].execute().officialDeviceCount, 1);
+    connection.setForeground(false);
+    socket.receive([82, 0]);
+    assert.equal(connection.ready, false);
+    assert.deepEqual(socket.sent.map(frame => frame[0]), [18, 106]);
+    connection.setForeground(true);
+    assert.equal(connection.ready, false);
+    socket.receive([82, 0]);
+    assert.equal(connection.ready, true);
+    assert.equal(chat.tools[0].execute().officialDeviceCountKnown, false);
+    assert.equal(sockets.length, 1);
+  } finally { connection.clear(); }
+});
+
+test('background socket loss reconnects once on return with the same guest', async () => {
+  const { connection, sockets, requests } = await connectFixture();
+  try {
+    connection.setForeground(false);
+    sockets[0].drop();
+    assert.equal(sockets.length, 1, 'no background reconnect');
+    assert.equal(connection.resumePending, true);
+    connection.setForeground(true);
+    assert.equal(sockets.length, 2);
+    assert.equal(requests.length, 1, 'reuse the current official session address');
+    const resumed = sockets[1];
+    resumed.open();
+    assert.deepEqual(resumed.sent[0], sockets[0].sent[0]);
+    resumed.receive(snapshot('session-1', guestId));
+    assert.equal(connection.ready, true);
+    resumed.drop();
+    assert.equal(connection.ready, false);
+    assert.equal(sockets.length, 2, 'no reconnect loop');
+  } finally { connection.clear(); }
+});
+
+test('an ended official session or a cleared invite cannot resume', async () => {
+  for (const finish of [setup => setup.sockets[0].receive([32, 4]), setup => setup.connection.clear()]) {
+    const setup = await connectFixture();
+    const { connection, sockets } = setup;
+    try {
+      connection.setForeground(false);
+      finish(setup);
+      connection.setForeground(true);
+      assert.equal(connection.ready, false);
+      assert.equal(connection.resumePending, false);
+      assert.equal(sockets.length, 1);
+      await assert.rejects(connection.connect());
+    } finally { connection.clear(); }
+  }
+});
+
+test('a silently stalled socket gets one foreground reconnect', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { connection, sockets } = await connectFixture();
+  try {
+    connection.setForeground(false);
+    connection.setForeground(true);
+    t.mock.timers.tick(3999);
+    assert.equal(sockets.length, 1);
+    t.mock.timers.tick(1);
+    assert.equal(sockets.length, 2);
+    assert.equal(sockets[0].readyState, 3);
+    assert.equal(connection.ready, false);
+    sockets[1].drop();
+    assert.equal(sockets.length, 2);
+  } finally { connection.clear(); }
 });

@@ -1,12 +1,12 @@
 {
-  "hash": "a4f22f395d7eb934e449c981d38c77afba14dd9e943c9a9da89332b79777ae93",
-  "version": "0.4.0",
+  "hash": "6bc0a72de324b420a777294632989d774e36e9c24fce3edb1d9a9e3bb681e066",
+  "version": "0.4.1",
   "id": "roche-device-link",
   "name": "设备连接",
-  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.4.0",
+  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.4.1",
   "permissions": [
     "ui",
     "chat"
   ],
-  "description": "小怪兽官方邀请预览：连接会话、查询设备在线状态，也保留本机 Intiface。"
+  "description": "连接小怪兽官方邀请，回到 Roche 时检查并恢复仍有效的会话。"
 }
