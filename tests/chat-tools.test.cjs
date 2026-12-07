@@ -39,8 +39,8 @@ test('browser registration exposes verified Roche tools without network activity
   class Socket { constructor() { connections++; } }
   const sandbox = { window: { WebSocket: Socket, RochePlugin: { register(value) { definition = value; } } } };
   vm.runInNewContext(fs.readFileSync(require.resolve('../device-link.js'), 'utf8'), sandbox, { timeout: 1000 });
-  assert.equal(definition.version, '0.4.2');
-  assert.equal(definition.chat.tools.length, 4);
+  assert.equal(definition.version, '0.5.0');
+  assert.equal(definition.chat.tools.length, 5);
   assert.equal(definition.chat.tools[0].execute().bridgeConnected, false);
   assert.equal(connections, 0);
 });

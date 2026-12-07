@@ -1,12 +1,12 @@
 {
-  "hash": "18d66b3786a72aa8c9e2e0cf14ba8b3ece50a0ed68e0f6323afbf71d7018436d",
-  "version": "0.4.2",
+  "hash": "c91a8afbd85f6dc4efb1952972496bf39b962c7fac9330d9eb8dae75bb92be91",
+  "version": "0.5.0",
   "id": "roche-device-link",
   "name": "设备连接",
-  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.4.2",
+  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.5.0",
   "permissions": [
     "ui",
     "chat"
   ],
-  "description": "连接小怪兽官方邀请，显示 Roche 访客名及官方确认的进房状态。"
+  "description": "通过官方邀请连接小怪兽，支持设备在线查询及需用户单次授权的短震动测试。"
 }

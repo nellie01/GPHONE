@@ -5,7 +5,10 @@ const { DeviceLink, ConnectionDiagnostics, OfficialInviteConnection, chatExtensi
 const invite = 'https://www.monsterparty.cc/play/remote/invite/session?token=fixture_only_secret';
 const guestId = '00000000-0000-7000-8000-000000000000';
 const direct = { conversationType: 'direct', latestUserMessage: '连接设备' };
-const field = (tag, bytes) => [tag * 8 + 2, bytes.length, ...bytes];
+function field(tag, bytes) {
+  const length = bytes.length < 128 ? [bytes.length] : [128 + (bytes.length % 128), Math.floor(bytes.length / 128)];
+  return [tag * 8 + 2, ...length, ...bytes];
+}
 const text = (tag, value) => field(tag, Buffer.from(value));
 const participant = (id, online = true, nickname = '') => [
   ...text(1, id), ...(nickname ? text(2, nickname) : []), ...(online ? [56, 1] : [])
@@ -201,5 +204,83 @@ test('a silently stalled socket gets one foreground reconnect', async t => {
     assert.equal(connection.ready, false);
     sockets[1].drop();
     assert.equal(sockets.length, 2);
+  } finally { connection.clear(); }
+});
+
+const testContext = { ...direct, latestUserMessage: '测试设备' };
+const component = (type, enabled = true) => field(5, [...text(1, type), ...(enabled ? [16, 1] : [])]);
+const remoteDevice = (type = 'vib', connected = true) => [8, 7,
+  ...component('stretch'), ...component(type), ...component('__mp_device_connected__', connected)];
+
+async function readyForTest(options = {}) {
+  const setup = await connectFixture();
+  const { sockets } = setup;
+  sockets[0].receive(field(3, [
+    ...text(1, 'session-1'), 16, 2, ...field(4, [8, options.mode || 1]),
+    ...field(5, [...participant('host-online'), ...field(9, remoteDevice(options.type, options.connected))]),
+    ...field(6, participant(guestId))
+  ]));
+  return { ...setup, testTool: setup.chat.tools.find(tool => tool.id === 'test_official_device') };
+}
+
+test('one chat test sends only the reported vibration channel and requests stop after 600 ms', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { connection, sockets, testTool } = await readyForTest();
+  const socket = sockets[0];
+  try {
+    assert.equal((await testTool.execute({}, testContext)).testCommandSent, false);
+    connection.armTest();
+    assert.equal((await testTool.execute({}, direct)).testCommandSent, false);
+    const result = testTool.execute({ speed: 99, duration: 50000 }, testContext);
+    const motion = field(4, [8, 7, ...field(2, [0, 10])]);
+    assert.deepEqual(socket.sent.slice(1), [motion]);
+    t.mock.timers.tick(599);
+    assert.equal(socket.sent.length, 2);
+    t.mock.timers.tick(1);
+    assert.deepEqual(socket.sent.slice(1), [motion, field(4, [8, 7, ...field(2, [0, 0])]), [50, 0]]);
+    const completed = await result;
+    assert.equal(completed.testCommandSent, true);
+    assert.equal(completed.stopRequestSent, true);
+    assert.equal(completed.deviceResponded, null);
+    assert.equal((await testTool.execute({}, testContext)).testCommandSent, false);
+  } finally { connection.clear(); }
+});
+
+test('offline, unsupported and synchronized devices cannot be armed for an official test', async () => {
+  for (const options of [{ connected: false }, { type: 'electric' }, { mode: 2 }]) {
+    const { connection, sockets, testTool } = await readyForTest(options);
+    try {
+      assert.equal(connection.testTarget(), null);
+      assert.throws(() => connection.armTest());
+      assert.equal((await testTool.execute({}, testContext)).testCommandSent, false);
+      assert.deepEqual(sockets[0].sent.map(frame => frame[0]), [18]);
+    } finally { connection.clear(); }
+  }
+});
+
+test('switching to the background interrupts the test and requests an immediate stop', async () => {
+  const { connection, sockets, testTool } = await readyForTest();
+  try {
+    connection.armTest();
+    const result = testTool.execute({}, testContext);
+    connection.setForeground(false);
+    assert.deepEqual(sockets[0].sent.slice(-2), [field(4, [8, 7, ...field(2, [0, 0])]), [50, 0]]);
+    const interrupted = await result;
+    assert.equal(interrupted.interrupted, true);
+    assert.equal(interrupted.stopRequestSent, true);
+    assert.equal(connection.activeTest, null);
+  } finally { connection.clear(); }
+});
+
+test('socket loss after a command does not report that the device stopped', async () => {
+  const { connection, sockets, testTool } = await readyForTest();
+  try {
+    connection.armTest();
+    const result = testTool.execute({}, testContext);
+    sockets[0].drop();
+    const failed = await result;
+    assert.equal(failed.testCommandSent, true);
+    assert.equal(failed.stopRequestSent, false);
+    assert.match(failed.message, /实体开关/);
   } finally { connection.clear(); }
 });

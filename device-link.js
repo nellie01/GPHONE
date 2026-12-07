@@ -1,4 +1,4 @@
-/* Roche Device Link 0.4.2 — Intiface and Monster Party invitation clients. */
+/* Roche Device Link 0.5.0 — Intiface and Monster Party invitation clients. */
 (() => {
   'use strict';
   const DEFAULT_ENDPOINT = 'ws://127.0.0.1:12345/';
@@ -9,6 +9,9 @@
   const INVITE_PATH = '/play/remote/invite/session';
   const SESSION_API = 'https://api.monsterparty.cc/play/v3/remote/session';
   const MAX_FRAME_BYTES = 64 * 1024;
+  const TEST_WINDOW_MS = 30000;
+  const TEST_DURATION_MS = 600;
+  const TEST_PWM = 10;
 
   function officialInviteToken(input) {
     let url;
@@ -112,11 +115,32 @@
     ]));
   }
 
+  function officialDevices(fields, tag) {
+    return (fields.get(tag) || []).map(bytes => {
+      const device = readFields(bytes);
+      const channels = (device.get(5) || []).map(component => {
+        const fields = readFields(component);
+        return { type: textField(fields, 1), enabled: first(fields, 2) === 1 };
+      });
+      const connectionFlags = channels.filter(channel => channel.type === '__mp_device_connected__');
+      return { id: first(device, 1), product: first(device, 2), variant: first(device, 3),
+        online: connectionFlags.every(flag => flag.enabled), grouped: [6, 7, 8].some(group => device.has(group)),
+        channels: channels.filter(channel => channel.type !== '__mp_device_connected__') };
+    });
+  }
+
+  function vibrationFrame(id, speeds) {
+    const device = [8, ...varint(id)];
+    // Per-channel PWM; preserve the device's declared component order.
+    return Uint8Array.from(bytesField(4, [...device, ...bytesField(2, speeds.flatMap(varint))]));
+  }
+
   class OfficialInviteConnection {
     constructor({ Socket = globalThis.WebSocket, fetchSession = globalThis.fetch, changed = () => {}, makeGuestId = guestId } = {}) {
       this.Socket = Socket; this.fetchSession = fetchSession; this.changed = changed; this.makeGuestId = makeGuestId;
       this.status = '未添加官方邀请'; this.deviceCount = 0; this.deviceCountKnown = false; this.ready = false;
       this.foreground = true; this.resumePending = false; this.ended = false;
+      this.devices = []; this.testStatus = '';
     }
     notify(message) { this.status = message; this.changed(); }
     setInvite(value) {
@@ -194,6 +218,7 @@
       const session = this.session;
       if (!visible) {
         if (!session) return;
+        this.cancelTest('Roche 切到后台。');
         this.resumePending = true;
         this.ready = false;
         this.deviceCountKnown = false;
@@ -204,6 +229,7 @@
         if (!session) { this.resumeInvite(); return; }
         session.guestOnline = false;
         session.hostOnline = null;
+        session.controlMode = null;
         this.watchHeartbeat(session, 4000);
         this.notify('正在等怪兽派对重新确认访客在线…');
       }
@@ -228,6 +254,7 @@
           if (this.foreground && !this.resumePending) this.watchHeartbeat(session);
         } else if (event.has(1)) {
           const error = nested(event, 1);
+          if (this.activeTest) this.cancelTest('服务器拒绝了测试请求。');
           if (!session.joined || first(error, 3) === 1) this.end(session, '小怪兽未接受会话，或会话已经结束。');
           return;
         } else if (event.has(3)) {
@@ -235,9 +262,10 @@
           if (textField(snapshot, 1) !== session.id) { this.end(session, '官方返回的会话与邀请不匹配。'); return; }
           session.snapshotSeen = true;
           session.scene = first(snapshot, 2) || 0;
+          session.controlMode = first(nested(snapshot, 4), 1) || null;
           if (!snapshot.has(5)) {
             session.hostOnline = null;
-            this.deviceCount = 0; this.deviceCountKnown = false;
+            this.devices = []; this.deviceCount = 0; this.deviceCountKnown = false;
           }
           if (!snapshot.has(6)) {
             session.guestSeen = session.guestOnline = false;
@@ -248,11 +276,18 @@
           this.participants(session, nested(event, 2), 1, 2);
         } else if (event.has(4)) {
           session.scene = first(event, 4);
+        } else if (event.has(6)) {
+          session.controlMode = first(nested(event, 6), 1) || null;
         } else if (event.has(7) && session.snapshotSeen) {
-          this.deviceCount = nested(event, 7).get(1)?.length || 0;
+          this.devices = officialDevices(nested(event, 7), 1);
+          this.deviceCount = this.devices.filter(device => device.online).length;
           this.deviceCountKnown = true;
         } else return;
         if (this.session !== session) return;
+        const pendingTest = this.activeTest || this.testArm;
+        if (pendingTest && this.testTarget()?.fingerprint !== pendingTest.fingerprint) {
+          this.cancelTest('会话或设备状态发生变化。');
+        }
         if (session.scene === 3 || session.scene === 4) {
           this.ended = true;
           this.end(session, '怪兽派对已结束这场会话。请生成一条新邀请。');
@@ -272,6 +307,7 @@
           const devices = !this.deviceCountKnown ? '等待设备状态' : this.deviceCount ? `设备在线：${this.deviceCount}` : '等待设备上线';
           const status = `官方服务器确认访客在线${presence}。${devices}。`;
           if (status !== this.status) this.notify(status);
+          else if (event.has(2) || event.has(3) || event.has(4) || event.has(6) || event.has(7)) this.changed();
         } else if (session.snapshotSeen && session.guestSeen && this.foreground) {
           this.ready = false;
           const status = '官方服务器已登记访客，尚未确认进房在线。';
@@ -285,7 +321,8 @@
       if (fields.has(senderTag)) {
         const host = nested(fields, senderTag);
         session.hostOnline = first(host, 7) === 1;
-        this.deviceCount = host.get(9)?.length || 0;
+        this.devices = officialDevices(host, 9);
+        this.deviceCount = this.devices.filter(device => device.online).length;
         this.deviceCountKnown = true;
       }
       if (fields.has(receiverTag)) {
@@ -296,6 +333,82 @@
       }
       if (session.joined && !session.guestSeen) this.end(session, '官方会话已移除本次连接。请生成一条新邀请。');
     }
+    testTarget() {
+      const session = this.session;
+      const device = this.devices.length === 1 ? this.devices[0] : null;
+      if (!this.ready || !this.foreground || !this.deviceCountKnown || !session?.guestOnline ||
+          !session.hostOnline || session.scene !== 2 || session.controlMode !== 1 || session.socket?.readyState !== 1 ||
+          !device?.online || device.grouped || !Number.isInteger(device.id) || device.id < 1 || device.id > 0xffffffff) return null;
+      const vibrators = device.channels.filter(channel => channel.type === 'vib' && channel.enabled);
+      if (device.channels.length > 4 || vibrators.length !== 1 || device.channels.some(channel => !['vib', 'stretch'].includes(channel.type))) return null;
+      const fingerprint = JSON.stringify([device.id, device.product, device.variant, device.channels]);
+      return { session, device, fingerprint };
+    }
+    testAvailability() {
+      if (!this.ready) return '请先连接官方邀请。';
+      if (!this.deviceCountKnown || this.deviceCount === 0) return '怪兽派对还没有报告设备在线。';
+      if (this.session?.scene !== 2 || this.session.controlMode !== 1 || !this.session.hostOnline) return '请保持怪兽派对房间在线，并使用「异步」模式。';
+      if (!this.testTarget()) return '此设备的震动通道尚不能确认，测试没有开放。';
+      return '';
+    }
+    armTest() {
+      const target = this.testTarget();
+      if (!target || this.activeTest) throw Error(this.testAvailability() || '已有测试正在执行。');
+      this.clearTestArm();
+      this.testArm = { session: target.session, fingerprint: target.fingerprint, expires: Date.now() + TEST_WINDOW_MS };
+      this.testArm.timer = setTimeout(() => {
+        this.clearTestArm();
+        this.testStatus = '授权已过期。';
+        this.changed();
+      }, TEST_WINDOW_MS);
+      this.testStatus = '已授权一次。请在 30 秒内对角色说「测试设备」。';
+      this.changed();
+    }
+    clearTestArm() {
+      clearTimeout(this.testArm?.timer);
+      this.testArm = null;
+    }
+    startTest() {
+      const target = this.testTarget(), arm = this.testArm;
+      if (!target) throw Error(this.testAvailability());
+      if (this.activeTest || !arm || arm.session !== target.session || arm.fingerprint !== target.fingerprint || Date.now() >= arm.expires) {
+        throw Error('请先在「设备连接」里点「授权一次测试」。');
+      }
+      this.clearTestArm();
+      const { session, device, fingerprint } = target;
+      const speeds = device.channels.map(channel => channel.type === 'vib' && channel.enabled ? TEST_PWM : 0);
+      const trial = { socket: session.socket, fingerprint, zero: vibrationFrame(device.id, speeds.map(() => 0)) };
+      const result = new Promise(resolve => { trial.resolve = resolve; });
+      this.activeTest = trial;
+      trial.timer = setTimeout(() => this.finishTest(trial), TEST_DURATION_MS);
+      try { trial.socket.send(vibrationFrame(device.id, speeds)); trial.sent = true; }
+      catch { this.finishTest(trial, '测试指令未能发送。'); return result; }
+      this.testStatus = '已发送一次短震动测试，请观察设备。';
+      this.changed();
+      return result;
+    }
+    cancelTest(reason) {
+      const armed = Boolean(this.testArm);
+      this.clearTestArm();
+      if (this.activeTest) return this.finishTest(this.activeTest, reason);
+      if (armed) this.testStatus = '测试授权已取消。';
+      return false;
+    }
+    finishTest(trial, reason) {
+      if (this.activeTest !== trial) return false;
+      this.activeTest = null;
+      clearTimeout(trial.timer);
+      let stopSent = false;
+      if (trial.socket.readyState === 1) {
+        try { trial.socket.send(trial.zero); stopSent = true; } catch {}
+        try { trial.socket.send(Uint8Array.of(50, 0)); stopSent = true; } catch {} // official stop action
+      }
+      const message = [reason || '测试指令已发送。', stopSent ? '已发送停止请求，请以设备实际反应为准。' : '停止请求未能发送，请使用设备实体开关。'].join('');
+      this.testStatus = message;
+      trial.resolve({ testCommandSent: Boolean(trial.sent), stopRequestSent: stopSent, interrupted: Boolean(reason), deviceResponded: null, message });
+      this.changed();
+      return stopSent;
+    }
     disconnect(message = '官方邀请已断开') {
       const session = this.session;
       if (session) this.end(session, message, { leave: true });
@@ -303,8 +416,9 @@
     }
     end(session, message, { leave = false, recover = false } = {}) {
       if (this.session !== session) return;
+      this.cancelTest('官方会话已断开。');
       this.resumePending = recover && this.resumePending;
-      this.session = null; this.ready = false; this.deviceCount = 0; this.deviceCountKnown = false;
+      this.session = null; this.ready = false; this.devices = []; this.deviceCount = 0; this.deviceCountKnown = false;
       clearTimeout(session.deadline); clearTimeout(session.heartbeat);
       session.controller.abort();
       const socket = session.socket;
@@ -520,6 +634,8 @@
       officialHostOnline: this.official?.session?.hostOnline ?? null,
       officialDeviceCountKnown: Boolean(this.official?.ready && this.official.deviceCountKnown),
       officialDeviceCount: this.official?.ready && this.official.deviceCountKnown ? this.official.deviceCount : 0,
+      officialTestAvailable: Boolean(this.official?.testTarget()),
+      officialTestArmed: Boolean(this.official?.testArm && Date.now() < this.official.testArm.expires),
       officialStatus: this.official?.status || '', automaticMotionAvailable: false,
       devicePhysicalStateVerified: false, status: link.status
       };
@@ -560,6 +676,23 @@
             official.token ? official.status : '请先在设备连接页面添加官方邀请。');
         }
       }
+    }, {
+      id: 'test_official_device',
+      description: '用户已在设备连接面板授权一次，并在私聊说「测试设备」时，发一次固定时长的低档震动测试。此工具不能设置强度、重复次数或伸缩动作。',
+      parameters: { type: 'object', properties: {}, additionalProperties: false },
+      async execute(_params, context) {
+        const record = diagnostics.begin('test_official_device');
+        if (context?.conversationType !== 'direct' || !/^(?:请\s*)?(?:帮我\s*)?测试设备[。！!]*$/u.test(String(context.latestUserMessage || '').trim())) {
+          const message = '请在私聊里说「测试设备」。';
+          return { testCommandSent: false, deviceResponded: null, message, receipt: diagnostics.finish(record, 'failed', message) };
+        }
+        try {
+          const result = await official.startTest();
+          return { ...result, receipt: diagnostics.finish(record, result.testCommandSent && !result.interrupted ? 'sent' : 'failed', result.message) };
+        } catch (error) {
+          return { testCommandSent: false, deviceResponded: null, message: error.message, receipt: diagnostics.finish(record, 'failed', error.message) };
+        }
+      }
     }] : [];
     return {
       scope: { conversationTypes: ['direct'] },
@@ -568,7 +701,7 @@
           : '已有 Intiface 时可调用 connect_intiface。如果用户要用小怪兽官方邀请，引导用户到设备连接页面粘贴链接，别要求发到聊天。';
         return '【设备连接插件】用户在私聊说「连接设备」时，' + route
           + 'Intiface 的 scanning=true 表示正在搜索。bridgeConnected=true 表示连上了 Intiface。get_connection_status 查询两种线路；stop_devices 仅用于本机 Intiface。'
-          + '官方邀请只查询会话和设备在线状态。以下是本地状态快照，不代表调用过工具。'
+          + '用户说「测试设备」时调用 test_official_device，并按工具的 message 说明结果。该工具只执行一次需授权的短测试。不要说设备已经动了或已经停止，实际反应由用户确认。以下是本地状态快照，不代表调用过工具。'
           + '只有执行工具才会生成带编号和时间的 receipt；界面可核对该记录。不得编造 receipt 或声称重新查询了硬件。停止请求确认不等于物理停止验证。'
           + JSON.stringify(snapshot());
       },
@@ -658,8 +791,12 @@
     root.querySelector('[data-official-visitor]').textContent = guest ? `访客名：${guest}` : '';
     root.querySelector('[data-official-connect]').disabled = !official.token || official.ended || Boolean(official.session);
     root.querySelector('[data-official-clear]').disabled = !official.token;
+    const unavailable = official.testAvailability();
+    root.querySelector('[data-test-authorize]').disabled = Boolean(unavailable || official.activeTest);
+    root.querySelector('[data-test-cancel]').disabled = !(official.testArm || official.activeTest);
+    root.querySelector('[data-test-status]').textContent = official.testStatus || unavailable;
     const records = root.querySelector('[data-records]'); records.replaceChildren();
-    const labels = { running: '正在执行', pending: '正在确认', connected: '已连接', completed: '查询完成', acknowledged: '服务器已确认请求', failed: '未成功' };
+    const labels = { running: '正在执行', pending: '正在确认', connected: '已连接', completed: '查询完成', acknowledged: '服务器已确认请求', sent: '已发送', failed: '未成功' };
     for (const record of [...diagnostics.records].reverse()) {
       const item = document.createElement('li');
       item.textContent = `#${record.id} ${record.tool} · ${labels[record.state]} · ${new Date(record.finishedAt || record.startedAt).toLocaleTimeString()}${record.detail ? ' · ' + record.detail : ''}`;
@@ -702,19 +839,22 @@
     if (link.ws) link.fail('页面已关闭；请确认设备状态');
   }
   window.RochePlugin.register({
-    id: 'roche-device-link', name: '设备连接', version: '0.4.2',
+    id: 'roche-device-link', name: '设备连接', version: '0.5.0',
     chat: chatExtension(link, diagnostics),
     apps: [{ id: 'roche-device-link-app', name: '设备连接', icon: 'bluetooth',
       mount(container) {
         root = container;
         root.innerHTML = `<style>.rdl{padding:20px;font:15px/1.6 system-ui;color:#202534;background:#f5f7fa;min-height:100%;box-sizing:border-box}.rdl h2{margin:0 0 8px}.rdl p{overflow-wrap:anywhere}.rdl button,.rdl input{font:inherit;border:1px solid #c9d1de;border-radius:12px;padding:10px;margin:4px 4px 4px 0;max-width:100%;box-sizing:border-box}.rdl input{width:100%}.rdl button{background:white;color:#202534}.rdl button:disabled{opacity:.45}.rdl .stop{background:#ad2337;color:white;width:100%;font-weight:700}.rdl section{padding:14px;background:white;border-radius:14px;margin-top:12px}.rdl small{color:#586475}</style>
-          <main class="rdl"><h2>设备连接</h2><small>0.4.2</small>
+          <main class="rdl"><h2>设备连接</h2><small>0.5.0</small>
           <section><h3>小怪兽官方邀请</h3>
           <p data-official-status role="status" aria-live="polite"></p>
           <p data-official-visitor></p>
           <label>在这里粘贴官方邀请链接<input data-invite type="password" autocomplete="off" spellcheck="false"></label>
           <button data-invite-save>添加邀请</button><button data-official-connect>连接邀请</button><button data-official-clear>清除并断开</button>
           <small>添加后，可以回私聊说「连接设备」。切到别的 App 后，回 Roche 会尝试恢复仍有效的邀请。</small></section>
+          <section><h3>短震动测试</h3><p data-test-status role="status" aria-live="polite"></p>
+          <button data-test-authorize>授权一次测试</button><button data-test-cancel>取消或停止测试</button>
+          <small>先把设备放在桌上，确保能按到实体开关。授权后回私聊说「测试设备」。</small></section>
           <section><h3>工具调用记录</h3><p data-no-records>本次加载还没有工具调用。角色回复文字不代表执行了工具。</p><ol data-records></ol><small>仅记录最近 40 次插件工具执行；刷新 Roche 后清空。这里不证明设备有物理响应。</small></section>
           <details><summary>本机 Intiface</summary><p data-summary></p>
           <p data-status role="status" aria-live="polite"></p><label>本机连接地址<input data-address spellcheck="false"></label>
@@ -729,6 +869,11 @@
         };
         root.querySelector('[data-official-connect]').onclick = () => official.connect().catch(() => {});
         root.querySelector('[data-official-clear]').onclick = () => { invite.value = ''; official.clear(); };
+        root.querySelector('[data-test-authorize]').onclick = () => {
+          if (!window.confirm('设备已经放在桌上、实体开关也在手边？授权角色在 30 秒内发一次短震动测试。')) return;
+          try { official.armTest(); } catch (error) { official.testStatus = error.message; update(); }
+        };
+        root.querySelector('[data-test-cancel]').onclick = () => { official.cancelTest('已取消测试。'); update(); };
         const address = root.querySelector('[data-address]');
         address.value = link.preferredEndpoint;
         address.onchange = () => run(() => saveAddress(address.value));
