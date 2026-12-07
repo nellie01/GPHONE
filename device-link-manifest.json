@@ -1,12 +1,12 @@
 {
-  "hash": "6bc0a72de324b420a777294632989d774e36e9c24fce3edb1d9a9e3bb681e066",
-  "version": "0.4.1",
+  "hash": "18d66b3786a72aa8c9e2e0cf14ba8b3ece50a0ed68e0f6323afbf71d7018436d",
+  "version": "0.4.2",
   "id": "roche-device-link",
   "name": "设备连接",
-  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.4.1",
+  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.4.2",
   "permissions": [
     "ui",
     "chat"
   ],
-  "description": "连接小怪兽官方邀请，回到 Roche 时检查并恢复仍有效的会话。"
+  "description": "连接小怪兽官方邀请，显示 Roche 访客名及官方确认的进房状态。"
 }

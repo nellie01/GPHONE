@@ -7,9 +7,12 @@ const guestId = '00000000-0000-7000-8000-000000000000';
 const direct = { conversationType: 'direct', latestUserMessage: '连接设备' };
 const field = (tag, bytes) => [tag * 8 + 2, bytes.length, ...bytes];
 const text = (tag, value) => field(tag, Buffer.from(value));
+const participant = (id, online = true, nickname = '') => [
+  ...text(1, id), ...(nickname ? text(2, nickname) : []), ...(online ? [56, 1] : [])
+];
 const snapshot = (session, guest) => field(3, [
   ...text(1, session), 16, 1,
-  ...(guest ? field(6, text(1, guest)) : [])
+  ...(guest ? field(6, participant(guest)) : [])
 ]);
 
 function fixture({ endpoint = 'wss://relay.monsterparty.cc/session?auth=a%20b', ok = true } = {}) {
@@ -38,7 +41,7 @@ function fixture({ endpoint = 'wss://relay.monsterparty.cc/session?auth=a%20b', 
 test('chat joins only the saved official invite and waits for a confirmed participant', async () => {
   const { connection, sockets, requests, tool, chat } = fixture();
   connection.setInvite(invite);
-  const action = tool.execute({ url: 'https://other.example/' }, direct);
+  const action = tool.execute({ url: 'https://other.example/' }, { ...direct, contact: { name: 'Simon' } });
   try {
     await new Promise(setImmediate);
     assert.equal(requests.length, 1);
@@ -51,16 +54,21 @@ test('chat joins only the saved official invite and waits for a confirmed partic
     socket.open();
     assert.equal(socket.sent[0][0], 18); // join
     assert.ok(Buffer.from(socket.sent[0]).includes(Buffer.from(guestId)));
+    assert.ok(Buffer.from(socket.sent[0]).includes(Buffer.from('Simon · Roche')));
     socket.receive(snapshot('session-1'));
     assert.equal(connection.ready, false);
     socket.receive([82, 0]); // ping
     assert.deepEqual(socket.sent[1], [106, 0]);
-    socket.receive(field(2, field(2, text(1, guestId))));
+    socket.receive(field(2, field(2, participant(guestId, false))));
+    assert.equal(connection.ready, false);
+    assert.match(connection.status, /尚未确认/);
+    socket.receive(field(2, field(2, participant(guestId, true, 'Simon · Roche'))));
     const result = await action;
     assert.equal(result.officialInviteConnected, true);
     assert.equal(result.officialDeviceCount, 0);
     assert.equal(result.bridgeConnected, false);
     assert.equal(result.ok, true);
+    assert.equal(result.officialVisitorName, 'Simon · Roche');
     assert.doesNotMatch(JSON.stringify(result) + chat.contextProvider(), /fixture_only_secret|relay\.monsterparty/);
     socket.receive(field(7, field(1, [8, 7])));
     assert.equal(chat.tools[0].execute().officialDeviceCount, 1);
@@ -132,6 +140,8 @@ test('a brief switch away sends no leave and requires a fresh response on return
     connection.setForeground(true);
     assert.equal(connection.ready, false);
     socket.receive([82, 0]);
+    assert.equal(connection.ready, false, 'transport heartbeat does not confirm visitor presence');
+    socket.receive(field(2, field(2, participant(guestId))));
     assert.equal(connection.ready, true);
     assert.equal(chat.tools[0].execute().officialDeviceCountKnown, false);
     assert.equal(sockets.length, 1);
@@ -181,6 +191,8 @@ test('a silently stalled socket gets one foreground reconnect', async t => {
   try {
     connection.setForeground(false);
     connection.setForeground(true);
+    sockets[0].receive([82, 0]);
+    assert.equal(connection.ready, false);
     t.mock.timers.tick(3999);
     assert.equal(sockets.length, 1);
     t.mock.timers.tick(1);

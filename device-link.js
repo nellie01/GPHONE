@@ -1,4 +1,4 @@
-/* Roche Device Link 0.4.1 — Intiface and Monster Party invitation clients. */
+/* Roche Device Link 0.4.2 — Intiface and Monster Party invitation clients. */
 (() => {
   'use strict';
   const DEFAULT_ENDPOINT = 'ws://127.0.0.1:12345/';
@@ -98,10 +98,16 @@
     return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
   }
 
-  function joinFrame(id) {
+  function officialGuestName(value) {
+    if (typeof value !== 'string') return 'Roche 访客';
+    const name = Array.from(value.replace(/[\p{Cc}\p{Cf}]/gu, '').trim()).slice(0, 18).join('');
+    return name ? `${name} · Roche` : 'Roche 访客';
+  }
+
+  function joinFrame(id, nickname) {
     const text = (tag, value) => bytesField(tag, new TextEncoder().encode(value));
     return Uint8Array.from(bytesField(2, [
-      ...text(1, id), ...text(2, 'Roche 访客'), 56, 1,
+      ...text(1, id), ...text(2, nickname), 56, 1,
       ...text(8, id), ...text(10, 'remote-web')
     ]));
   }
@@ -127,12 +133,14 @@
       this.ended = false;
       this.disconnect('已清除邀请');
     }
-    connect({ resume = false } = {}) {
+    connect({ resume = false, characterName } = {}) {
       if (!this.token) return Promise.reject(Error('请先在设备连接里粘贴官方邀请。'));
       if (this.ended) return Promise.reject(Error(this.status));
       if (this.session) return this.session.result;
       this.guest ??= this.makeGuestId();
-      const session = { controller: new AbortController(), guest: this.guest, snapshotSeen: false, guestSeen: false, scene: 0 };
+      if (!resume || !this.guestName) this.guestName = officialGuestName(characterName);
+      const session = { controller: new AbortController(), guest: this.guest, nickname: this.guestName,
+        snapshotSeen: false, guestSeen: false, guestOnline: false, hostOnline: null, scene: 0 };
       session.result = new Promise((resolve, reject) => { session.resolve = resolve; session.reject = reject; });
       this.session = session;
       session.deadline = setTimeout(() => this.end(session, '官方邀请连接超时，请确认邀请仍然有效。', { recover: true }), 12000);
@@ -170,7 +178,7 @@
         socket.binaryType = 'arraybuffer';
         socket.onopen = () => {
           if (this.session !== session) return;
-          try { socket.send(joinFrame(session.guest)); session.joinSent = true; }
+          try { socket.send(joinFrame(session.guest, session.nickname)); session.joinSent = true; }
           catch { this.end(session, '无法发送官方会话连接请求。'); }
         };
         socket.onmessage = event => this.receive(session, event.data);
@@ -194,8 +202,10 @@
         this.notify('Roche 在后台，回来后会检查官方会话。');
       } else if (this.resumePending) {
         if (!session) { this.resumeInvite(); return; }
+        session.guestOnline = false;
+        session.hostOnline = null;
         this.watchHeartbeat(session, 4000);
-        this.notify('正在确认官方会话是否还在线…');
+        this.notify('正在等怪兽派对重新确认访客在线…');
       }
     }
     watchHeartbeat(session, delay = 6000) {
@@ -215,7 +225,7 @@
         const event = readFields(new Uint8Array(data));
         if (event.has(10)) {
           session.socket.send(Uint8Array.of(106, 0)); // pong, protobuf field 13
-          if (this.foreground) this.watchHeartbeat(session);
+          if (this.foreground && !this.resumePending) this.watchHeartbeat(session);
         } else if (event.has(1)) {
           const error = nested(event, 1);
           if (!session.joined || first(error, 3) === 1) this.end(session, '小怪兽未接受会话，或会话已经结束。');
@@ -225,6 +235,14 @@
           if (textField(snapshot, 1) !== session.id) { this.end(session, '官方返回的会话与邀请不匹配。'); return; }
           session.snapshotSeen = true;
           session.scene = first(snapshot, 2) || 0;
+          if (!snapshot.has(5)) {
+            session.hostOnline = null;
+            this.deviceCount = 0; this.deviceCountKnown = false;
+          }
+          if (!snapshot.has(6)) {
+            session.guestSeen = session.guestOnline = false;
+            session.echoedNickname = '';
+          }
           this.participants(session, snapshot, 5, 6);
         } else if (event.has(2)) {
           this.participants(session, nested(event, 2), 1, 2);
@@ -240,7 +258,7 @@
           this.end(session, '怪兽派对已结束这场会话。请生成一条新邀请。');
           return;
         }
-        if (session.snapshotSeen && session.guestSeen) {
+        if (session.snapshotSeen && session.guestSeen && session.guestOnline) {
           if (!session.joined) {
             clearTimeout(session.deadline);
             session.joined = true;
@@ -250,8 +268,13 @@
           if (!this.ready || !session.heartbeat) this.watchHeartbeat(session);
           this.ready = true;
           this.resumePending = false;
-          const status = !this.deviceCountKnown ? '官方会话已连接，等待设备状态。'
-            : this.deviceCount ? `官方会话已连接，设备在线：${this.deviceCount}。` : '官方会话已连接，等待设备上线。';
+          const presence = session.hostOnline === false ? '，邀请方当前离线' : '';
+          const devices = !this.deviceCountKnown ? '等待设备状态' : this.deviceCount ? `设备在线：${this.deviceCount}` : '等待设备上线';
+          const status = `官方服务器确认访客在线${presence}。${devices}。`;
+          if (status !== this.status) this.notify(status);
+        } else if (session.snapshotSeen && session.guestSeen && this.foreground) {
+          this.ready = false;
+          const status = '官方服务器已登记访客，尚未确认进房在线。';
           if (status !== this.status) this.notify(status);
         }
       } catch {
@@ -260,10 +283,17 @@
     }
     participants(session, fields, senderTag, receiverTag) {
       if (fields.has(senderTag)) {
-        this.deviceCount = nested(fields, senderTag).get(9)?.length || 0;
+        const host = nested(fields, senderTag);
+        session.hostOnline = first(host, 7) === 1;
+        this.deviceCount = host.get(9)?.length || 0;
         this.deviceCountKnown = true;
       }
-      if (fields.has(receiverTag)) session.guestSeen = textField(nested(fields, receiverTag), 1) === session.guest;
+      if (fields.has(receiverTag)) {
+        const guest = nested(fields, receiverTag);
+        session.guestSeen = textField(guest, 1) === session.guest;
+        session.guestOnline = session.guestSeen && first(guest, 7) === 1;
+        session.echoedNickname = session.guestSeen ? textField(guest, 2) : '';
+      }
       if (session.joined && !session.guestSeen) this.end(session, '官方会话已移除本次连接。请生成一条新邀请。');
     }
     disconnect(message = '官方邀请已断开') {
@@ -486,6 +516,8 @@
       scanning: link.scanning,
       devices: [...link.devices.values()].map(d => ({ name: d.DeviceName, index: d.DeviceIndex })),
       officialInviteConfigured: Boolean(this.official?.token), officialInviteConnected: Boolean(this.official?.ready),
+      officialVisitorName: this.official?.session?.echoedNickname || this.official?.session?.nickname || '',
+      officialHostOnline: this.official?.session?.hostOnline ?? null,
       officialDeviceCountKnown: Boolean(this.official?.ready && this.official.deviceCountKnown),
       officialDeviceCount: this.official?.ready && this.official.deviceCountKnown ? this.official.deviceCount : 0,
       officialStatus: this.official?.status || '', automaticMotionAvailable: false,
@@ -519,7 +551,8 @@
           receipt: diagnostics.finish(record, ok ? 'connected' : reason === 'invite_rechecking' ? 'pending' : 'failed', message) });
         if (!canConnect(context)) return result(false, 'explicit_request_required', '请在私聊里说「连接设备」。');
         try {
-          await official.connect();
+          const characterName = context.contact?.displayName || context.contact?.name;
+          await official.connect({ characterName });
           const reason = official.resumePending ? 'invite_rechecking' : 'invite_disconnected';
           return result(official.ready, official.ready ? undefined : reason, official.status);
         } catch {
@@ -531,7 +564,7 @@
     return {
       scope: { conversationTypes: ['direct'] },
       contextProvider() {
-        const route = official?.token ? '调用 connect_official_invite，按工具返回的 officialStatus 回复。只有 officialDeviceCountKnown=true 时才能引用设备数量。'
+        const route = official?.token ? '调用 connect_official_invite，按工具返回的 officialStatus 和 officialVisitorName 回复。服务器确认访客在线不等于知道邀请方的 App 显示了什么。只有 officialDeviceCountKnown=true 时才能引用设备数量。'
           : '已有 Intiface 时可调用 connect_intiface。如果用户要用小怪兽官方邀请，引导用户到设备连接页面粘贴链接，别要求发到聊天。';
         return '【设备连接插件】用户在私聊说「连接设备」时，' + route
           + 'Intiface 的 scanning=true 表示正在搜索。bridgeConnected=true 表示连上了 Intiface。get_connection_status 查询两种线路；stop_devices 仅用于本机 Intiface。'
@@ -621,6 +654,8 @@
     root.querySelector('[data-status]').textContent = link.status;
     root.querySelector('[data-summary]').textContent = `本机桥接：${link.ready ? '已连接' : '未连接'} · 桥接报告的设备：${link.devices.size}`;
     root.querySelector('[data-official-status]').textContent = official.status;
+    const guest = official.session?.echoedNickname || official.session?.nickname;
+    root.querySelector('[data-official-visitor]').textContent = guest ? `访客名：${guest}` : '';
     root.querySelector('[data-official-connect]').disabled = !official.token || official.ended || Boolean(official.session);
     root.querySelector('[data-official-clear]').disabled = !official.token;
     const records = root.querySelector('[data-records]'); records.replaceChildren();
@@ -667,15 +702,16 @@
     if (link.ws) link.fail('页面已关闭；请确认设备状态');
   }
   window.RochePlugin.register({
-    id: 'roche-device-link', name: '设备连接', version: '0.4.1',
+    id: 'roche-device-link', name: '设备连接', version: '0.4.2',
     chat: chatExtension(link, diagnostics),
     apps: [{ id: 'roche-device-link-app', name: '设备连接', icon: 'bluetooth',
       mount(container) {
         root = container;
         root.innerHTML = `<style>.rdl{padding:20px;font:15px/1.6 system-ui;color:#202534;background:#f5f7fa;min-height:100%;box-sizing:border-box}.rdl h2{margin:0 0 8px}.rdl p{overflow-wrap:anywhere}.rdl button,.rdl input{font:inherit;border:1px solid #c9d1de;border-radius:12px;padding:10px;margin:4px 4px 4px 0;max-width:100%;box-sizing:border-box}.rdl input{width:100%}.rdl button{background:white;color:#202534}.rdl button:disabled{opacity:.45}.rdl .stop{background:#ad2337;color:white;width:100%;font-weight:700}.rdl section{padding:14px;background:white;border-radius:14px;margin-top:12px}.rdl small{color:#586475}</style>
-          <main class="rdl"><h2>设备连接</h2><small>0.4.1</small>
+          <main class="rdl"><h2>设备连接</h2><small>0.4.2</small>
           <section><h3>小怪兽官方邀请</h3>
           <p data-official-status role="status" aria-live="polite"></p>
+          <p data-official-visitor></p>
           <label>在这里粘贴官方邀请链接<input data-invite type="password" autocomplete="off" spellcheck="false"></label>
           <button data-invite-save>添加邀请</button><button data-official-connect>连接邀请</button><button data-official-clear>清除并断开</button>
           <small>添加后，可以回私聊说「连接设备」。切到别的 App 后，回 Roche 会尝试恢复仍有效的邀请。</small></section>
