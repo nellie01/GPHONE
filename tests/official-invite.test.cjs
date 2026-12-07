@@ -279,10 +279,30 @@ test('properly reported groups stay blocked and known combined outputs get safe 
     assert.match(connection.testAvailability(), /组合设备/);
     socket.receive(field(7, [ ...field(1, single), ...field(1, [8, 8, ...component('__mp_device_connected__', false)]) ]));
     assert.equal(connection.testAvailability(), '');
-    assert.equal(connection.testTarget().vibrationIndex, 2);
+    assert.equal(connection.testTarget().channelIndex, 2);
     socket.receive(field(7, field(1, [8, 7, ...component('stretch')])));
     assert.match(connection.testAvailability(), /没有报告已启用的震动/);
     assert.match(connection.testDeviceSummary(), /伸缩（开启）/);
+  } finally { connection.clear(); }
+});
+
+test('product 192 with suction enabled and vibration disabled tests suction only', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { connection, sockets } = await readyForTest();
+  try {
+    const confirmedVibration = connection.testTarget().fingerprint;
+    const source = sockets[0];
+    source.receive(field(7, field(1, [8, 7, 16, 192, 1, ...component('suck'), ...component('vib', false)])));
+    assert.match(connection.testDeviceSummary(), /产品 192 · 吸力（开启）、震动（关闭）/);
+    assert.equal(connection.testTarget().channelName, '吸力');
+    assert.throws(() => connection.startPanelTest(confirmedVibration), /通道状态已变化/);
+    assert.throws(() => connection.armTest(confirmedVibration), /通道状态已变化/);
+    assert.equal(source.sent.length, 1);
+    const result = connection.startPanelTest(connection.testTarget().fingerprint);
+    assert.deepEqual(source.sent[1], field(4, [8, 7, ...field(2, [10, 0])]));
+    t.mock.timers.tick(600);
+    assert.deepEqual(source.sent.slice(2), [field(4, [8, 7, ...field(2, [0, 0])]), [50, 0]]);
+    assert.equal((await result).stopRequestSent, true);
   } finally { connection.clear(); }
 });
 

@@ -1,12 +1,12 @@
 {
-  "hash": "a6ca10dca770daac68a75f198a716335955a432c480b11964ff983a634a4411d",
-  "version": "0.5.3",
+  "hash": "016cfbea34b0fbb030cf1e0aa36bf1dd8f3dab8fb5637b5c06e8b9847f0ce287",
+  "version": "0.5.4",
   "id": "roche-device-link",
   "name": "设备连接",
-  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.5.3",
+  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.5.4",
   "permissions": [
     "ui",
     "chat"
   ],
-  "description": "修正官方房间中的多通道震动测试，显示设备报告的通道和具体禁用原因。"
+  "description": "官方邀请连接，支持明确选择当前已开启的震动或吸力通道进行一次短测试。"
 }

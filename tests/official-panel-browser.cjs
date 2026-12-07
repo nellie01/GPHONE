@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 
 function mockServer() {
   window.RochePlugin = { register(value) { window.registeredPlugin = value; } };
-  window.confirm = () => window.userConfirmed;
+  window.confirm = message => { window.lastConfirm = message; return window.userConfirmed; };
   window.fetch = async () => ({
     ok: true, json: async () => ({ data: { session_id: 'panel-test', ws_endpoint: 'wss://fixture.monsterparty.cc/session' } })
   });
@@ -32,7 +32,7 @@ async function exercisePanel() {
   const text = (tag, value) => field(tag, new TextEncoder().encode(value));
   const bytesEqual = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
   const registration = window.registeredPlugin;
-  check(registration.version === '0.5.3', 'Unexpected plugin version');
+  check(registration.version === '0.5.4', 'Unexpected plugin version');
   registration.apps[0].mount(document.getElementById('app'));
   check(node('test-now').textContent === '立即测试', 'Direct test button did not mount');
   check(node('test-now').disabled && node('test-blocked').textContent.includes('先连接'), 'Disabled test lacks an explanation');
@@ -53,7 +53,7 @@ async function exercisePanel() {
     ...text(1, 'panel-test'), 16, 2, ...field(4, [8, 1]),
     ...field(5, host), ...field(6, [...text(1, guest), 56, 1])
   ]));
-  check(!node('test-now').disabled, 'An eligible device left the button disabled');
+  check(!node('test-now').disabled && node('test-now').textContent === '立即测试震动', 'Wrong action for a vibration device');
   check(node('test-profile').textContent.includes('产品 123 · 伸缩（开启）、震动（开启）、震动（开启）'), 'Panel does not show reported channels');
   window.userConfirmed = false;
   node('test-now').click();
@@ -69,6 +69,17 @@ async function exercisePanel() {
   check(node('test-status').textContent.includes('已发送停止请求'), 'The panel did not show the result');
   check(node('records').textContent.includes('official_panel_test'), 'No record of the test');
   check(!node('test-now').disabled, 'The button stayed disabled after completion');
+
+  const suctionDevice = [8, 7, 16, 192, 1, ...channel('suck'), ...field(5, text(1, 'vib'))];
+  socket.receive(field(7, field(1, suctionDevice)));
+  check(node('test-profile').textContent.includes('产品 192 · 吸力（开启）、震动（关闭）'), 'Missing suction device profile');
+  check(!node('test-now').disabled && node('test-now').textContent === '立即测试吸力', 'Missing separate suction test action');
+  node('test-now').click();
+  check(window.lastConfirm.includes('吸力'), 'Confirmation did not identify suction');
+  check(bytesEqual(socket.sent[4], field(4, [8, 7, ...field(2, [10, 0])])), 'Suction test sent nonzero vibration output');
+  await new Promise(resolve => setTimeout(resolve, 675));
+  check(bytesEqual(socket.sent[5], field(4, [8, 7, ...field(2, [0, 0])])), 'Suction test did not zero both channels');
+  check(bytesEqual(socket.sent[6], [50, 0]), 'Suction test did not send stop');
 
   socket.receive(field(6, [8, 2]));
   check(node('test-now').disabled && node('test-blocked').textContent.includes('异步'), 'No explanation when the mode blocks testing');
