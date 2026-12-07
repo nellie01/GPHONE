@@ -1,0 +1,2 @@
+# Preserve the exact plugin bytes used by the manifest SHA-256.
+/device-link.js -text

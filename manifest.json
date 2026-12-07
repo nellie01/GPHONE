@@ -1,12 +1,13 @@
 {
-  "hash": "037ac7b1fcdfcd2706fec79a448c12b7d2fb8dce523cb2bce4752f88f9b2fc0b",
-  "version": "0.2.0",
-  "id": "roche-device-link",
-  "name": "设备连接",
-  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link/device-link.js",
+  "hash": "12319438e8b9f2ad408a69e5d40142c2c4fa164845a4521573590db27e823c7c",
+  "version": "0.6.10",
+  "id": "roche-reference-pair",
+  "name": "GPHONE",
+  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/e185605cec50f0553827455bdc8dcbf65eac696f/gphone.js",
   "permissions": [
     "ui",
+    "storage",
     "chat"
   ],
-  "description": "角色工具接口预览版：查询本机 Intiface 状态、请求停止。尚未接入官方邀请，未验证夯夯机。"
+  "description": "GPHONE 人物参考库：角色与 user、线上线下群聊参考图、生成记录及失败原因"
 }

@@ -1,0 +1,12 @@
+{
+  "hash": "c968b1d36db5541e3890c90f41e2648de6d1c88e34f0c6247fd97ed2771b9f22",
+  "version": "0.2.1",
+  "id": "roche-device-link",
+  "name": "设备连接",
+  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js",
+  "permissions": [
+    "ui",
+    "chat"
+  ],
+  "description": "连接诊断预览版：显示本机连接状态和真实工具执行记录。尚未接入官方邀请，未验证实体设备。"
+}
