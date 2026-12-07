@@ -1,4 +1,4 @@
-/* Roche Device Link 0.5.1 — Intiface and Monster Party invitation clients. */
+/* Roche Device Link 0.5.2 — Intiface and Monster Party invitation clients. */
 (() => {
   'use strict';
   const DEFAULT_ENDPOINT = 'ws://127.0.0.1:12345/';
@@ -380,6 +380,15 @@
         throw Error('请先点「授权一次测试」，并发送当前生成的完整测试指令。');
       }
       this.clearTestArm();
+      return this.runTest(target);
+    }
+    startPanelTest() {
+      const target = this.testTarget();
+      if (!target || this.activeTest) throw Error(this.testAvailability() || '已有测试正在执行。');
+      this.clearTestArm();
+      return this.runTest(target);
+    }
+    runTest(target) {
       const { session, device, fingerprint } = target;
       const speeds = device.channels.map(channel => channel.type === 'vib' && channel.enabled ? TEST_PWM : 0);
       const trial = { socket: session.socket, fingerprint, zero: vibrationFrame(device.id, speeds.map(() => 0)) };
@@ -817,9 +826,11 @@
     root.querySelector('[data-official-connect]').disabled = !official.token || official.ended || Boolean(official.session);
     root.querySelector('[data-official-clear]').disabled = !official.token;
     const unavailable = official.testAvailability();
+    root.querySelector('[data-test-now]').disabled = Boolean(unavailable || official.activeTest);
+    root.querySelector('[data-test-blocked]').textContent = unavailable;
     root.querySelector('[data-test-authorize]').disabled = Boolean(unavailable || official.activeTest);
     root.querySelector('[data-test-cancel]').disabled = !(official.testArm || official.activeTest);
-    root.querySelector('[data-test-status]').textContent = official.testStatus || unavailable;
+    root.querySelector('[data-test-status]').textContent = official.testStatus;
     root.querySelector('[data-test-command]').textContent = official.testArm?.command || '';
     root.querySelector('[data-test-copy]').disabled = !official.testArm;
     const records = root.querySelector('[data-records]'); records.replaceChildren();
@@ -866,22 +877,26 @@
     if (link.ws) link.fail('页面已关闭；请确认设备状态');
   }
   window.RochePlugin.register({
-    id: 'roche-device-link', name: '设备连接', version: '0.5.1',
+    id: 'roche-device-link', name: '设备连接', version: '0.5.2',
     chat: chatExtension(link, diagnostics),
     apps: [{ id: 'roche-device-link-app', name: '设备连接', icon: 'bluetooth',
       mount(container) {
         root = container;
-        root.innerHTML = `<style>.rdl{padding:20px;font:15px/1.6 system-ui;color:#202534;background:#f5f7fa;min-height:100%;box-sizing:border-box}.rdl h2{margin:0 0 8px}.rdl p{overflow-wrap:anywhere}.rdl button,.rdl input{font:inherit;border:1px solid #c9d1de;border-radius:12px;padding:10px;margin:4px 4px 4px 0;max-width:100%;box-sizing:border-box}.rdl input{width:100%}.rdl button{background:white;color:#202534}.rdl button:disabled{opacity:.45}.rdl .stop{background:#ad2337;color:white;width:100%;font-weight:700}.rdl section{padding:14px;background:white;border-radius:14px;margin-top:12px}.rdl small{color:#586475}</style>
-          <main class="rdl"><h2>设备连接</h2><small>0.5.1</small>
+        root.innerHTML = `<style>.rdl{padding:20px;font:15px/1.6 system-ui;color:#202534;background:#f5f7fa;min-height:100%;box-sizing:border-box}.rdl h2{margin:0 0 8px}.rdl p{overflow-wrap:anywhere}.rdl button,.rdl input{font:inherit;border:1px solid #c9d1de;border-radius:12px;padding:10px;margin:4px 4px 4px 0;max-width:100%;box-sizing:border-box}.rdl input{width:100%}.rdl button{background:white;color:#202534}.rdl button:disabled{opacity:.45}.rdl .test-now{background:#235943;color:white;font-weight:700}.rdl .stop{background:#ad2337;color:white;width:100%;font-weight:700}.rdl section{padding:14px;background:white;border-radius:14px;margin-top:12px}.rdl small{color:#586475}.rdl [data-test-blocked]:empty,.rdl [data-test-status]:empty{display:none}</style>
+          <main class="rdl"><h2>设备连接</h2><small>0.5.2</small>
+          <section><h3>设备测试</h3>
+          <p data-test-blocked role="status"></p><p data-test-status role="status" aria-live="polite"></p>
+          <button type="button" class="test-now" data-test-now>立即测试</button><button type="button" data-test-cancel>取消或停止测试</button>
+          <p><small>先把设备放在桌上，确保能按到实体开关。确认后发送一次短震动测试。</small></p>
+          <details><summary>从角色聊天测试</summary>
+          <button type="button" data-test-authorize>授权一次测试</button><button type="button" data-test-copy>复制测试指令</button>
+          <p data-test-command></p><small>授权后，把复制的完整指令发到私聊。</small></details></section>
           <section><h3>小怪兽官方邀请</h3>
           <p data-official-status role="status" aria-live="polite"></p>
           <p data-official-visitor></p>
           <label>在这里粘贴官方邀请链接<input data-invite type="password" autocomplete="off" spellcheck="false"></label>
           <button data-invite-save>添加邀请</button><button data-official-connect>连接邀请</button><button data-official-clear>清除并断开</button>
           <small>添加后，可以回私聊说「连接设备」。切到别的 App 后，回 Roche 会尝试恢复仍有效的邀请。</small></section>
-          <section><h3>短震动测试</h3><p data-test-status role="status" aria-live="polite"></p>
-          <button data-test-authorize>授权一次测试</button><button data-test-copy>复制测试指令</button><button data-test-cancel>取消或停止测试</button>
-          <p data-test-command></p><small>先把设备放在桌上，确保能按到实体开关。授权后，把复制的完整指令发到私聊。</small></section>
           <section><h3>工具调用记录</h3><p data-no-records>本次加载还没有工具调用。角色回复文字不代表执行了工具。</p><ol data-records></ol><small>仅记录最近 40 次插件工具执行；刷新 Roche 后清空。这里不证明设备有物理响应。</small></section>
           <details><summary>本机 Intiface</summary><p data-summary></p>
           <p data-status role="status" aria-live="polite"></p><label>本机连接地址<input data-address spellcheck="false"></label>
@@ -896,6 +911,17 @@
         };
         root.querySelector('[data-official-connect]').onclick = () => official.connect().catch(() => {});
         root.querySelector('[data-official-clear]').onclick = () => { invite.value = ''; official.clear(); };
+        root.querySelector('[data-test-now]').onclick = async () => {
+          if (!window.confirm('确认设备已经放在桌上，实体开关在手边？确认后立即发送一次短震动测试。')) return;
+          const record = diagnostics.begin('official_panel_test');
+          try {
+            const result = await official.startPanelTest();
+            diagnostics.finish(record, result.testCommandSent && !result.interrupted ? 'sent' : 'failed', result.message);
+          } catch (error) {
+            official.testStatus = error.message;
+            diagnostics.finish(record, 'failed', error.message);
+          }
+        };
         root.querySelector('[data-test-authorize]').onclick = () => {
           if (!window.confirm('设备已经放在桌上、实体开关也在手边？授权角色在 30 秒内发一次短震动测试。')) return;
           try { official.armTest(); } catch (error) { official.testStatus = error.message; update(); }

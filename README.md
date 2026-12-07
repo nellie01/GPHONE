@@ -6,7 +6,7 @@
 | 插件 | 清单 | 版本 |
 | --- | --- | --- |
 | GPHONE 人物参考库 | [manifest.json](manifest.json) | 0.6.10 |
-| 设备连接 | [device-link-manifest.json](device-link-manifest.json) | 0.5.1 |
+| 设备连接 | [device-link-manifest.json](device-link-manifest.json) | 0.5.2 |
 
 ## 设备连接
 
@@ -30,7 +30,9 @@ https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js
 
 ### 官方会话的短震动测试
 
-连接后，保持怪兽派对房间使用「异步」模式。把设备放在桌上，保持实体开关在手边。在 Roche 的「设备连接」面板点「授权一次测试」，复制生成的一次性指令，30 秒内发到私聊。插件会在角色回复前检查并执行，重复发送只返回原执行结果。
+连接后，保持怪兽派对房间使用「异步」模式。把设备放在桌上，保持实体开关在手边。打开 Roche 的「设备连接」，在页面顶端的「设备测试」点「立即测试」，确认后在原页查看结果。如果按钮无法点击，上方会显示原因。
+
+如果要从聊天测试，展开同一区块的「从角色聊天测试」，授权并把生成的一次性指令在 30 秒内发到私聊。插件会在角色回复前检查并执行，重复发送只返回原结果。
 
 只有官方服务器报告设备在线、邀请方与访客在线，且插件确认了单个设备的震动通道时才会开放。测试只发送一次 0.6 秒的低档震动请求，伸缩通道为零。结束、取消、连接状态变化或切后台时会尝试发送停止请求。工具结果只确认是否发送了请求，无法确认设备实际响应。已在模拟会话中验证，夯夯机尚未实测。
 
@@ -57,3 +59,5 @@ node --test tests/device-link.test.cjs tests/chat-tools.test.cjs tests/official-
 ```
 
 测试使用模拟传输，不连接实体设备。
+
+浏览器页面测试使用 Edge 或 Chrome。将浏览器可执行文件路径设置到环境变量 ROCHE_BROWSER_EXE，再运行 node tests/official-panel-browser.cjs。
