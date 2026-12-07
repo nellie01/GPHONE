@@ -1,12 +1,12 @@
 {
-  "hash": "c968b1d36db5541e3890c90f41e2648de6d1c88e34f0c6247fd97ed2771b9f22",
-  "version": "0.2.1",
+  "hash": "e59ec8cd74982feccadb197167d495a3af1c8306c6e2f6d82b5a897eaf086f58",
+  "version": "0.3.0",
   "id": "roche-device-link",
   "name": "设备连接",
-  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js",
+  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.3.0",
   "permissions": [
     "ui",
     "chat"
   ],
-  "description": "连接诊断预览版：显示本机连接状态和真实工具执行记录。尚未接入官方邀请，未验证实体设备。"
+  "description": "在私聊说「连接设备」，让角色调用工具连接本机 Intiface 并查找设备。"
 }

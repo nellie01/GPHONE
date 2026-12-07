@@ -39,8 +39,8 @@ test('browser registration exposes verified Roche tools without network activity
   class Socket { constructor() { connections++; } }
   const sandbox = { window: { WebSocket: Socket, RochePlugin: { register(value) { definition = value; } } } };
   vm.runInNewContext(fs.readFileSync(require.resolve('../device-link.js'), 'utf8'), sandbox, { timeout: 1000 });
-  assert.equal(definition.version, '0.2.1');
-  assert.equal(definition.chat.tools.length, 2);
+  assert.equal(definition.version, '0.3.0');
+  assert.equal(definition.chat.tools.length, 3);
   assert.equal(definition.chat.tools[0].execute().bridgeConnected, false);
   assert.equal(connections, 0);
 });
@@ -121,4 +121,91 @@ test('mounted UI displays records produced while app was closed', () => {
   assert.match(elements.get('[data-summary]').textContent, /官方邀请：未接入/);
   definition.chat.tools[0].execute();
   assert.equal(elements.get('[data-records]').children.length, 2);
+});
+
+const connectContext = { conversationType: 'direct', latestUserMessage: '连接设备' };
+
+test('the connect tool requires an explicit private message before opening a socket', async () => {
+  const link = new DeviceLink(() => assert.fail('unexpected connection'));
+  const tool = chatExtension(link).tools.find(tool => tool.id === 'connect_intiface');
+  for (const context of [{ ...connectContext, conversationType: 'group' },
+    { ...connectContext, latestUserMessage: '别连接设备' }, { ...connectContext, latestUserMessage: '查一下连接状态' }]) {
+    const result = await tool.execute({}, context);
+    assert.equal(result.reason, 'explicit_request_required');
+    assert.equal(result.bridgeConnected, false);
+  }
+});
+
+test('chat connect opens local Intiface, scans, and survives opening and closing the panel', async () => {
+  let definition;
+  const sockets = [];
+  const listeners = new Map();
+  class Socket {
+    constructor(url) {
+      this.url = url; this.requests = []; sockets.push(this);
+      queueMicrotask(() => { this.readyState = 1; this.onopen(); });
+    }
+    send(raw) {
+      const [[type, { Id }]] = Object.entries(JSON.parse(raw)[0]);
+      this.requests.push(type);
+      let response = { Ok: { Id } };
+      if (type === 'RequestServerInfo') response = { ServerInfo: { Id, MessageVersion: 3 } };
+      if (type === 'RequestDeviceList') response = { DeviceList: { Id, Devices: [] } };
+      queueMicrotask(() => this.emit(response));
+    }
+    emit(message) { this.onmessage?.({ data: JSON.stringify([message]) }); }
+    close() { this.readyState = 3; }
+  }
+  const events = {
+    addEventListener(name, listener) { listeners.set(name, listener); },
+    removeEventListener(name) { listeners.delete(name); }
+  };
+  const element = () => ({ append() {}, replaceChildren() {} });
+  const sandbox = {
+    window: { ...events, WebSocket: Socket, RochePlugin: { register(value) { definition = value; } } },
+    document: { ...events, createElement: element, hidden: false },
+    URL, setTimeout, clearTimeout, setInterval, clearInterval
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../device-link.js'), 'utf8'), sandbox, { timeout: 1000 });
+  const tool = definition.chat.tools.find(tool => tool.id === 'connect_intiface');
+  const status = () => definition.chat.tools[0].execute();
+  try {
+    const results = await Promise.all([
+      tool.execute({ endpoint: 'ws://example.test/' }, connectContext), tool.execute({}, connectContext)
+    ]);
+    assert.ok(results.every(result => result.ok && result.bridgeConnected && result.scanning));
+    assert.equal(results[0].receipt.state, 'connected');
+    assert.equal(sockets.length, 1);
+    assert.equal(sockets[0].url, 'ws://127.0.0.1:12345/');
+    assert.deepEqual(sockets[0].requests, ['RequestServerInfo', 'RequestDeviceList', 'StartScanning']);
+    sockets[0].emit({ DeviceAdded: { Id: 0, DeviceIndex: 1, DeviceName: 'Simulator' } });
+    sockets[0].emit({ ScanningFinished: { Id: 0 } });
+    assert.equal(status().scanning, false);
+    assert.equal(status().devices[0].name, 'Simulator');
+    const app = definition.apps[0];
+    app.mount({ querySelector: element });
+    app.unmount();
+    assert.equal(status().bridgeConnected, true);
+    sandbox.document.hidden = true;
+    listeners.get('visibilitychange')();
+    await new Promise(setImmediate);
+    assert.equal(status().bridgeConnected, false);
+    assert.equal(sockets[0].requests.includes('StopAllDevices'), false);
+    assert.equal(listeners.size, 0);
+  } finally { listeners.get('pagehide')?.(); }
+});
+
+test('connection failure returns an actual failure without claiming device detection', async () => {
+  class OfflineSocket {
+    constructor() { queueMicrotask(() => this.onerror()); }
+    close() {}
+  }
+  const link = new DeviceLink(OfflineSocket);
+  const tool = chatExtension(link).tools.find(tool => tool.id === 'connect_intiface');
+  const result = await tool.execute({}, connectContext);
+  assert.equal(result.reason, 'bridge_unreachable');
+  assert.equal(result.bridgeConnected, false);
+  assert.deepEqual(result.devices, []);
+  assert.equal(result.receipt.state, 'failed');
+  assert.equal(link.ws, null);
 });

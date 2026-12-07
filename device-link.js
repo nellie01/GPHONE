@@ -1,11 +1,14 @@
-/* Roche Device Link 0.2.1 — original implementation, Buttplug protocol v3. */
+/* Roche Device Link 0.3.0 — original implementation, Buttplug protocol v3. */
 (() => {
   'use strict';
+  const DEFAULT_ENDPOINT = 'ws://127.0.0.1:12345';
+  const CONNECT_COMMAND = /^(?:请\s*)?(?:帮我\s*)?(?:重新\s*)?连接设备[。！!]*$/u;
   class DeviceLink {
     constructor(Socket = globalThis.WebSocket, changed = () => {}) {
       this.Socket = Socket; this.changed = changed; this.pending = new Map();
       this.devices = new Map(); this.nextId = 1; this.status = '未连接';
       this.ready = false; this.active = false; this.maxPingTime = 0;
+      this.fromChat = false; this.scanning = false;
     }
     notify(message) { this.status = message; this.changed(); }
     static endpoint(value) {
@@ -39,7 +42,7 @@
         }
         if (type === 'DeviceAdded') { this.devices.set(data.DeviceIndex, data); this.changed(); }
         if (type === 'DeviceRemoved') { this.devices.delete(data.DeviceIndex); this.changed(); }
-        if (type === 'ScanningFinished') this.notify('扫描结束；未出现的设备不能确认兼容');
+        if (type === 'ScanningFinished') this.finishScan();
         const waiter = this.pending.get(data.Id);
         if (!waiter) continue;
         clearTimeout(waiter.timer); this.pending.delete(data.Id);
@@ -48,36 +51,69 @@
         else waiter.resolve(data);
       }
     }
-    async connect(address) {
+    async connect(address, { fromChat = false } = {}) {
       if (this.ws) throw Error('请先断开当前连接');
       const endpoint = DeviceLink.endpoint(address);
-      this.notify('正在连接本机 Intiface…');
-      const ws = this.ws = new this.Socket(endpoint);
-      ws.onmessage = event => { if (this.ws === ws) this.receive(event.data); };
-      ws.onclose = () => { if (this.ws === ws) this.fail('连接已断开；设备停止状态未确认'); };
+      let ws;
       try {
+        ws = this.ws = new this.Socket(endpoint);
+        this.fromChat = fromChat;
+        ws.onmessage = event => { if (this.ws === ws) this.receive(event.data); };
+        ws.onclose = () => { if (this.ws === ws) this.fail('连接已断开；设备停止状态未确认'); };
         await new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(Error('连接超时')), 4000);
-          ws.onopen = () => { clearTimeout(timer); resolve(); };
-          ws.onerror = () => { clearTimeout(timer); reject(Error('连接失败：检查 Intiface、浏览器权限或 HTTPS 限制')); };
+          const finish = error => {
+            clearTimeout(timer); this.finishOpening = null;
+            if (error) reject(error); else resolve();
+          };
+          const timer = setTimeout(() => finish(Error('连接超时')), 4000);
+          this.finishOpening = finish;
+          ws.onopen = () => finish();
+          ws.onerror = () => finish(Error('无法连到本机 Intiface，请检查 App 是否已启动服务'));
+          this.notify('正在连接本机 Intiface…');
         });
+        ws.onopen = ws.onerror = null;
         if (this.ws !== ws) throw Error('连接已取消');
         const info = await this.request('RequestServerInfo', { ClientName: 'Roche Device Link', MessageVersion: 3 }, 'ServerInfo');
         if (info.MessageVersion !== 3) throw Error('此版本需要服务器支持 Buttplug v3');
+        await this.refresh();
+        if (this.ws !== ws) throw Error('连接已取消');
         this.maxPingTime = Number(info.MaxPingTime) || 0;
         if (this.maxPingTime > 0) this.ping = setInterval(() => {
-          this.request('Ping').catch(error => this.fail(error.message));
+          this.request('Ping').catch(error => { if (this.ws === ws) this.fail(error.message); });
         }, Math.max(1, Math.floor(this.maxPingTime / 3)));
         this.ready = true;
-        await this.refresh(); this.notify('已连接 Intiface；这不代表设备已连接');
-      } catch (error) { this.fail(error.message); throw error; }
+        this.notify('已连接 Intiface');
+      } catch (error) {
+        if (!ws || this.ws === ws) this.fail(error.message);
+        throw error;
+      }
     }
     async refresh() { return this.request('RequestDeviceList', {}, 'DeviceList'); }
     async scan() {
       if (!this.ready) throw Error('请先连接');
-      await this.request('StartScanning'); this.notify('正在扫描设备…');
+      if (this.scanning) return;
+      const ws = this.ws;
+      this.scanning = true;
+      try {
+        await this.request('StartScanning');
+        if (this.ws !== ws || !this.scanning) return;
+        this.notify('正在扫描设备…');
+        this.scanTimer = setTimeout(() => {
+          this.request('StopScanning').then(
+            () => { if (this.ws === ws) this.finishScan(); },
+            error => { if (this.ws === ws) this.finishScan(error.message); }
+          );
+        }, 10000);
+      } catch (error) {
+        if (this.ws === ws) this.finishScan(error.message);
+        throw error;
+      }
+    }
+    finishScan(message) {
+      if (!this.scanning) return;
+      this.scanning = false;
       clearTimeout(this.scanTimer);
-      this.scanTimer = setTimeout(() => this.request('StopScanning').catch(e => this.notify(e.message)), 10000);
+      this.notify(message || (this.devices.size ? '扫描结束，已识别到设备' : '扫描结束，未识别到设备'));
     }
     features(device) {
       return (device.DeviceMessages?.ScalarCmd || []).map((f, index) => ({ ...f, index }))
@@ -104,15 +140,20 @@
     }
     fail(message) {
       const ws = this.ws; this.ws = null; this.ready = false; this.active = false;
+      this.fromChat = false; this.scanning = false;
+      this.finishOpening?.(Error(message));
       clearInterval(this.ping); clearTimeout(this.stopTimer); clearTimeout(this.scanTimer);
       for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(Error(message)); }
       this.pending.clear(); this.devices.clear(); this.maxPingTime = 0;
-      if (ws) { ws.onclose = null; ws.close(); }
+      if (ws) { ws.onopen = ws.onclose = ws.onerror = ws.onmessage = null; ws.close(); }
       this.notify(message);
     }
     async disconnect() {
       let message = '已断开连接';
-      if (this.ready) try { await this.stop(); } catch { message = '连接关闭；设备停止未确认，请检查实体开关'; }
+      if (this.ready && (!this.fromChat || this.active)) {
+        try { await this.stop(); }
+        catch { message = '连接关闭；设备停止未确认，请检查实体开关'; }
+      }
       this.fail(message);
     }
   }
@@ -126,6 +167,7 @@
       return {
       observedAt: this.now(), source: 'local-plugin-state', liveDeviceQuery: false,
       transport: 'intiface-local', bridgeConnected: link.ready,
+      scanning: link.scanning,
       devices: [...link.devices.values()].map(d => ({ name: d.DeviceName, index: d.DeviceIndex })),
       officialInviteConnected: false, automaticMotionAvailable: false,
       devicePhysicalStateVerified: false, status: link.status
@@ -144,10 +186,12 @@
   }
   function chatExtension(link, diagnostics = new ConnectionDiagnostics(link)) {
     const snapshot = () => diagnostics.snapshot();
+    let connecting;
     return {
       scope: { conversationTypes: ['direct'] },
       contextProvider() {
-        return '【设备连接插件】可调用 get_connection_status 查询本机 Intiface 状态，或 stop_devices 请求停止。'
+        return '【设备连接插件】用户在私聊里说「连接设备」时，立即调用 connect_intiface 发起本机连接。不要先让用户打开插件面板或再确认。'
+          + '有 scanning=true 时说明正在查找；有 bridgeConnected=true 仅说明连上了 Intiface；用 devices 判断发现了哪些设备。失败时复述 status。get_connection_status 查询状态，stop_devices 请求停止。'
           + '本版未连接小怪兽官方邀请，也不能自动启动设备。以下只是上下文中的本地状态快照，不代表调用过工具。'
           + '只有执行工具才会生成带编号和时间的 receipt；界面可核对该记录。不得编造 receipt 或声称重新查询了硬件。停止请求确认不等于物理停止验证。'
           + JSON.stringify(snapshot());
@@ -171,22 +215,54 @@
             } catch {
               return finish({ ok: false, reason: 'stop_unconfirmed', stopRequestAcknowledged: false, devicePhysicalStateVerified: false });
             }
+          } },
+        { id: 'connect_intiface', description: '用户在私聊发出「连接设备」时，连接本机 Intiface；设备列表为空时开始搜索，不启动设备。',
+          parameters: { type: 'object', properties: {}, additionalProperties: false },
+          async execute(_params, context) {
+            const record = diagnostics.begin('connect_intiface');
+            const result = (state, reason) => ({ ...snapshot(), ok: state === 'connected', reason,
+              receipt: diagnostics.finish(record, state) });
+            if (context?.conversationType !== 'direct' || !CONNECT_COMMAND.test(String(context.latestUserMessage || '').trim())) {
+              return result('failed', 'explicit_request_required');
+            }
+            if (!connecting) {
+              connecting = (async () => {
+                if (!link.ready) await link.connect(DEFAULT_ENDPOINT, { fromChat: true });
+                if (!link.devices.size) {
+                  try { await link.scan(); }
+                  catch { return 'scan_failed'; }
+                }
+              })().finally(() => { connecting = null; });
+            }
+            try {
+              const reason = await connecting;
+              return link.ready ? result('connected', reason) : result('failed', 'bridge_disconnected');
+            } catch {
+              return result('failed', 'bridge_unreachable');
+            }
           } }
       ]
     };
   }
   if (typeof module !== 'undefined' && module.exports) { module.exports = { DeviceLink, ConnectionDiagnostics, chatExtension }; return; }
   if (!window.RochePlugin?.register) return;
-  let root;
+  let root, watchingPage = false;
   const link = new DeviceLink(window.WebSocket, () => update());
   const diagnostics = new ConnectionDiagnostics(link, () => update());
   const run = fn => Promise.resolve().then(fn).catch(error => link.notify(error.message));
   function update() {
+    if (watchingPage !== Boolean(link.ws)) {
+      watchingPage = Boolean(link.ws);
+      const method = watchingPage ? 'addEventListener' : 'removeEventListener';
+      document[method]('visibilitychange', hidden);
+      window[method]('pagehide', leaving);
+      if (watchingPage && document.hidden) hidden();
+    }
     if (!root) return;
     root.querySelector('[data-status]').textContent = link.status;
     root.querySelector('[data-summary]').textContent = `本机桥接：${link.ready ? '已连接' : '未连接'} · 桥接报告的设备：${link.devices.size} · 官方邀请：未接入`;
     const records = root.querySelector('[data-records]'); records.replaceChildren();
-    const labels = { running: '正在执行', completed: '查询完成', acknowledged: '服务器已确认请求', failed: '未成功' };
+    const labels = { running: '正在执行', connected: '已连接到 Intiface', completed: '查询完成', acknowledged: '服务器已确认请求', failed: '未成功' };
     for (const record of [...diagnostics.records].reverse()) {
       const item = document.createElement('li');
       item.textContent = `#${record.id} ${record.tool} · ${labels[record.state]} · ${record.finishedAt || record.startedAt}`;
@@ -216,33 +292,33 @@
     root.querySelector('[data-watchdog]').textContent = link.ready
       ? (link.maxPingTime > 0 ? `服务器心跳超时：${link.maxPingTime} 毫秒` : '服务器未启用心跳超时保护，动作测试不可用') : '';
   }
-  function hidden() { if (document.hidden && link.ready) run(() => link.disconnect()); }
+  function hidden() { if (document.hidden && link.ws) run(() => link.disconnect()); }
   function leaving() { link.fail('页面已关闭；请确认设备状态'); }
   window.RochePlugin.register({
-    id: 'roche-device-link', name: '设备连接', version: '0.2.1',
+    id: 'roche-device-link', name: '设备连接', version: '0.3.0',
     chat: chatExtension(link, diagnostics),
     apps: [{ id: 'roche-device-link-app', name: '设备连接', icon: 'bluetooth',
       mount(container) {
         root = container;
         root.innerHTML = `<style>.rdl{padding:20px;font:15px/1.6 system-ui;color:#202534;background:#f5f7fa;min-height:100%;box-sizing:border-box}.rdl h2{margin:0 0 8px}.rdl p{overflow-wrap:anywhere}.rdl button,.rdl input{font:inherit;border:1px solid #c9d1de;border-radius:12px;padding:10px;margin:4px 4px 4px 0;max-width:100%;box-sizing:border-box}.rdl input{width:100%}.rdl button{background:white;color:#202534}.rdl button:disabled{opacity:.45}.rdl .stop{background:#ad2337;color:white;width:100%;font-weight:700}.rdl section{padding:14px;background:white;border-radius:14px;margin-top:12px}.rdl small{color:#586475}</style>
-          <main class="rdl"><h2>设备连接</h2><small>0.2.1 诊断预览版 · 需要本机 Intiface · 尚未验证夯夯机</small>
+          <main class="rdl"><h2>设备连接</h2><small>0.3.0 · 对角色说「连接设备」即可连接本机 Intiface</small>
           <p data-summary></p>
           <section><h3>工具调用记录</h3><p data-no-records>本次加载还没有工具调用。角色回复文字不代表执行了工具。</p><ol data-records></ol><small>仅记录最近 40 次插件工具执行；刷新 Roche 后清空。这里不证明设备有物理响应。</small></section>
-          <p data-status role="status" aria-live="polite"></p><label>本机连接地址<input data-address value="ws://127.0.0.1:12345" spellcheck="false"></label>
+          <p data-status role="status" aria-live="polite"></p><label>本机连接地址<input data-address value="${DEFAULT_ENDPOINT}" spellcheck="false"></label>
           <button data-connect>连接</button><button data-disconnect>断开</button><button data-scan>扫描 10 秒</button><button data-refresh>刷新设备</button>
           <p data-watchdog></p><button class="stop" data-stop>停止全部设备</button><div data-devices></div>
-          <p>离开此页面或切到后台时会尝试停止并断开。连接异常时无法保证停止指令送达，请保留设备实体开关。</p>
-          <small>角色工具：查询状态、请求停止。未接入官方邀请，未实现角色启动设备。手机里的 127.0.0.1 指手机自身，不能连接电脑。</small></main>`;
+          <p>聊天发起的连接会在 Roche 前台时保持。切到后台时会断开。进行手动测试时，离开此页面也会尝试停止并断开。</p>
+          <small>需要先在同一部设备启动 Intiface Central。尚未接入小怪兽官方邀请。</small></main>`;
         root.querySelector('[data-connect]').onclick = () => run(() => link.connect(root.querySelector('[data-address]').value.trim()));
         root.querySelector('[data-disconnect]').onclick = () => run(() => link.disconnect());
         root.querySelector('[data-scan]').onclick = () => run(() => link.scan());
         root.querySelector('[data-refresh]').onclick = () => run(() => link.refresh());
         root.querySelector('[data-stop]').onclick = () => run(() => link.stop());
-        document.addEventListener('visibilitychange', hidden); window.addEventListener('pagehide', leaving); update();
+        update();
       },
       unmount() {
-        root = null; document.removeEventListener('visibilitychange', hidden); window.removeEventListener('pagehide', leaving);
-        run(() => link.disconnect());
+        root = null;
+        if (link.ws && (!link.fromChat || link.active)) run(() => link.disconnect());
       }
     }]
   });
