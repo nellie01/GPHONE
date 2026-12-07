@@ -269,6 +269,23 @@ test('offline, unsupported and synchronized devices cannot be armed for an offic
   }
 });
 
+test('properly reported groups stay blocked and known combined outputs get safe channel selection', async () => {
+  const { connection, sockets } = await readyForTest();
+  try {
+    const socket = sockets[0];
+    const single = [8, 7, ...component('stretch'), ...component('vib', false), ...component('vib')];
+    socket.receive(field(7, field(1, [...single, 48, 5, 56, 6, ...field(8, [7, 8])])));
+    assert.equal(connection.testTarget(), null);
+    assert.match(connection.testAvailability(), /组合设备/);
+    socket.receive(field(7, [ ...field(1, single), ...field(1, [8, 8, ...component('__mp_device_connected__', false)]) ]));
+    assert.equal(connection.testAvailability(), '');
+    assert.equal(connection.testTarget().vibrationIndex, 2);
+    socket.receive(field(7, field(1, [8, 7, ...component('stretch')])));
+    assert.match(connection.testAvailability(), /没有报告已启用的震动/);
+    assert.match(connection.testDeviceSummary(), /伸缩（开启）/);
+  } finally { connection.clear(); }
+});
+
 test('switching to the background interrupts the test and requests an immediate stop', async () => {
   const { connection, sockets, testTool } = await readyForTest();
   try {

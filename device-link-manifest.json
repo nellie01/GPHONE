@@ -1,12 +1,12 @@
 {
-  "hash": "788c5bab50fe82f19956db0d47cc68a5032e1336e8b15b1b02a23a7ca761b1d4",
-  "version": "0.5.2",
+  "hash": "a6ca10dca770daac68a75f198a716335955a432c480b11964ff983a634a4411d",
+  "version": "0.5.3",
   "id": "roche-device-link",
   "name": "设备连接",
-  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.5.2",
+  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.5.3",
   "permissions": [
     "ui",
     "chat"
   ],
-  "description": "通过官方邀请连接小怪兽，在设备连接页面可以直接确认并执行一次短震动测试。"
+  "description": "修正官方房间中的多通道震动测试，显示设备报告的通道和具体禁用原因。"
 }

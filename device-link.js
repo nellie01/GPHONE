@@ -1,4 +1,4 @@
-/* Roche Device Link 0.5.2 — Intiface and Monster Party invitation clients. */
+/* Roche Device Link 0.5.3 — Intiface and Monster Party invitation clients. */
 (() => {
   'use strict';
   const DEFAULT_ENDPOINT = 'ws://127.0.0.1:12345/';
@@ -124,8 +124,12 @@
         return { type: textField(fields, 1), enabled: first(fields, 2) === 1 };
       });
       const connectionFlags = channels.filter(channel => channel.type === '__mp_device_connected__');
+      // A blank or zero-valued group field does not describe a grouped device.
+      const groupMembers = device.get(8) || [];
+      const grouped = [6, 7].some(tag => first(device, tag) > 0) ||
+        groupMembers.some(value => value instanceof Uint8Array ? value.some(byte => byte !== 0) : value > 0);
       return { id: first(device, 1), product: first(device, 2), variant: first(device, 3),
-        online: connectionFlags.every(flag => flag.enabled), grouped: [6, 7, 8].some(group => device.has(group)),
+        online: connectionFlags.every(flag => flag.enabled), grouped,
         channels: channels.filter(channel => channel.type !== '__mp_device_connected__') };
     });
   }
@@ -334,23 +338,49 @@
       }
       if (session.joined && !session.guestSeen) this.end(session, '官方会话已移除本次连接。请生成一条新邀请。');
     }
-    testTarget() {
+    inspectTestTarget() {
       const session = this.session;
-      const device = this.devices.length === 1 ? this.devices[0] : null;
-      if (!this.ready || !this.foreground || !this.deviceCountKnown || !session?.guestOnline ||
-          !session.hostOnline || session.scene !== 2 || session.controlMode !== 1 || session.socket?.readyState !== 1 ||
-          !device?.online || device.grouped || !Number.isInteger(device.id) || device.id < 1 || device.id > 0xffffffff) return null;
-      const vibrators = device.channels.filter(channel => channel.type === 'vib' && channel.enabled);
-      if (device.channels.length > 4 || vibrators.length !== 1 || device.channels.some(channel => !['vib', 'stretch'].includes(channel.type))) return null;
-      const fingerprint = JSON.stringify([device.id, device.product, device.variant, device.channels]);
-      return { session, device, fingerprint };
+      if (!this.ready || !this.foreground || !session?.guestOnline || session.socket?.readyState !== 1) {
+        return { message: '请先连接官方邀请。' };
+      }
+      if (!this.deviceCountKnown || this.deviceCount === 0) return { message: '怪兽派对还没有报告设备在线。' };
+      if (session.scene !== 2 || session.controlMode !== 1 || !session.hostOnline) {
+        return { message: '请保持怪兽派对房间在线，并使用「异步」模式。' };
+      }
+      const onlineDevices = this.devices.filter(device => device.online);
+      if (onlineDevices.length !== 1) return { message: '只保留一台在线设备后再测试。' };
+      const [device] = onlineDevices;
+      if (device.grouped) return { message: '怪兽派对把这台设备报告为组合设备，当前只支持单台设备测试。' };
+      if (!Number.isInteger(device.id) || device.id < 1 || device.id > 0xffffffff) {
+        return { message: '怪兽派对没有提供有效的设备编号。' };
+      }
+      if (device.channels.length === 0) return { message: '怪兽派对没有报告任何通道。' };
+      if (device.channels.length > 4 || device.channels.some(channel => !['vib', 'stretch'].includes(channel.type))) {
+        return { message: '设备报告了尚未适配的通道组合，短震动测试没有开放。' };
+      }
+      const vibrationIndex = device.channels.findIndex(channel => channel.type === 'vib' && channel.enabled);
+      if (vibrationIndex < 0) return { message: '设备没有报告已启用的震动通道。' };
+      const fingerprint = JSON.stringify([device.id, device.product, device.variant, device.channels, vibrationIndex]);
+      return { target: { session, device, vibrationIndex, fingerprint } };
+    }
+    testTarget() {
+      return this.inspectTestTarget().target || null;
     }
     testAvailability() {
-      if (!this.ready) return '请先连接官方邀请。';
-      if (!this.deviceCountKnown || this.deviceCount === 0) return '怪兽派对还没有报告设备在线。';
-      if (this.session?.scene !== 2 || this.session.controlMode !== 1 || !this.session.hostOnline) return '请保持怪兽派对房间在线，并使用「异步」模式。';
-      if (!this.testTarget()) return '此设备的震动通道尚不能确认，测试没有开放。';
-      return '';
+      return this.inspectTestTarget().message || '';
+    }
+    testDeviceSummary() {
+      if (!this.ready || !this.deviceCountKnown) return '';
+      return this.devices.filter(device => device.online).slice(0, 3).map(device => {
+        const model = device.product > 0 ? '产品 ' + device.product : '产品编号未报告';
+        const channels = device.channels.slice(0, 8).map(channel => {
+          const labels = { vib: '震动', stretch: '伸缩', suck: '吸力', rotate: '旋转', electric: '电刺激' };
+          const type = Object.hasOwn(labels, channel.type) ? labels[channel.type]
+            : (/^[a-z0-9_.-]{1,24}$/i.test(channel.type) ? channel.type : '未知');
+          return type + (channel.enabled ? '（开启）' : '（关闭）');
+        });
+        return model + ' · ' + (channels.length ? channels.join('、') : '未报告通道');
+      }).join('；');
     }
     armTest() {
       const target = this.testTarget();
@@ -389,8 +419,8 @@
       return this.runTest(target);
     }
     runTest(target) {
-      const { session, device, fingerprint } = target;
-      const speeds = device.channels.map(channel => channel.type === 'vib' && channel.enabled ? TEST_PWM : 0);
+      const { session, device, vibrationIndex, fingerprint } = target;
+      const speeds = device.channels.map((_, index) => index === vibrationIndex ? TEST_PWM : 0);
       const trial = { socket: session.socket, fingerprint, zero: vibrationFrame(device.id, speeds.map(() => 0)) };
       const result = new Promise(resolve => { trial.resolve = resolve; });
       this.activeTest = trial;
@@ -828,6 +858,7 @@
     const unavailable = official.testAvailability();
     root.querySelector('[data-test-now]').disabled = Boolean(unavailable || official.activeTest);
     root.querySelector('[data-test-blocked]').textContent = unavailable;
+    root.querySelector('[data-test-profile]').textContent = official.testDeviceSummary();
     root.querySelector('[data-test-authorize]').disabled = Boolean(unavailable || official.activeTest);
     root.querySelector('[data-test-cancel]').disabled = !(official.testArm || official.activeTest);
     root.querySelector('[data-test-status]').textContent = official.testStatus;
@@ -877,15 +908,16 @@
     if (link.ws) link.fail('页面已关闭；请确认设备状态');
   }
   window.RochePlugin.register({
-    id: 'roche-device-link', name: '设备连接', version: '0.5.2',
+    id: 'roche-device-link', name: '设备连接', version: '0.5.3',
     chat: chatExtension(link, diagnostics),
     apps: [{ id: 'roche-device-link-app', name: '设备连接', icon: 'bluetooth',
       mount(container) {
         root = container;
         root.innerHTML = `<style>.rdl{padding:20px;font:15px/1.6 system-ui;color:#202534;background:#f5f7fa;min-height:100%;box-sizing:border-box}.rdl h2{margin:0 0 8px}.rdl p{overflow-wrap:anywhere}.rdl button,.rdl input{font:inherit;border:1px solid #c9d1de;border-radius:12px;padding:10px;margin:4px 4px 4px 0;max-width:100%;box-sizing:border-box}.rdl input{width:100%}.rdl button{background:white;color:#202534}.rdl button:disabled{opacity:.45}.rdl .test-now{background:#235943;color:white;font-weight:700}.rdl .stop{background:#ad2337;color:white;width:100%;font-weight:700}.rdl section{padding:14px;background:white;border-radius:14px;margin-top:12px}.rdl small{color:#586475}.rdl [data-test-blocked]:empty,.rdl [data-test-status]:empty{display:none}</style>
-          <main class="rdl"><h2>设备连接</h2><small>0.5.2</small>
+          <main class="rdl"><h2>设备连接</h2><small>0.5.3</small>
           <section><h3>设备测试</h3>
           <p data-test-blocked role="status"></p><p data-test-status role="status" aria-live="polite"></p>
+          <small data-test-profile></small>
           <button type="button" class="test-now" data-test-now>立即测试</button><button type="button" data-test-cancel>取消或停止测试</button>
           <p><small>先把设备放在桌上，确保能按到实体开关。确认后发送一次短震动测试。</small></p>
           <details><summary>从角色聊天测试</summary>

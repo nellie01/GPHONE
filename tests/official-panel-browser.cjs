@@ -32,7 +32,7 @@ async function exercisePanel() {
   const text = (tag, value) => field(tag, new TextEncoder().encode(value));
   const bytesEqual = (actual, expected) => JSON.stringify(actual) === JSON.stringify(expected);
   const registration = window.registeredPlugin;
-  check(registration.version === '0.5.2', 'Unexpected plugin version');
+  check(registration.version === '0.5.3', 'Unexpected plugin version');
   registration.apps[0].mount(document.getElementById('app'));
   check(node('test-now').textContent === '立即测试', 'Direct test button did not mount');
   check(node('test-now').disabled && node('test-blocked').textContent.includes('先连接'), 'Disabled test lacks an explanation');
@@ -46,23 +46,25 @@ async function exercisePanel() {
   const guest = new TextDecoder().decode(Uint8Array.from(socket.sent[0]))
     .match(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/u)?.[0];
   check(guest, 'Join packet lacks a guest identifier');
-  const device = [8, 7, ...field(5, [...text(1, 'vib'), 16, 1])];
+  const channel = type => field(5, [...text(1, type), 16, 1]);
+  const device = [8, 7, 16, 123, ...channel('stretch'), ...channel('vib'), ...channel('vib'), 48, 0, 56, 0, 66, 0];
   const host = [...text(1, 'host'), 56, 1, ...field(9, device)];
   socket.receive(field(3, [
     ...text(1, 'panel-test'), 16, 2, ...field(4, [8, 1]),
     ...field(5, host), ...field(6, [...text(1, guest), 56, 1])
   ]));
   check(!node('test-now').disabled, 'An eligible device left the button disabled');
+  check(node('test-profile').textContent.includes('产品 123 · 伸缩（开启）、震动（开启）、震动（开启）'), 'Panel does not show reported channels');
   window.userConfirmed = false;
   node('test-now').click();
   check(socket.sent.length === 1, 'Canceling confirmation sent a command');
 
   window.userConfirmed = true;
   node('test-now').click();
-  check(bytesEqual(socket.sent[1], field(4, [8, 7, ...field(2, [10])])), 'Button did not send the designated test');
+  check(bytesEqual(socket.sent[1], field(4, [8, 7, ...field(2, [0, 10, 0])])), 'Button energized a channel other than the first vibration output');
   check(node('test-now').disabled && !node('test-cancel').disabled, 'Controls did not change during the test');
   await new Promise(resolve => setTimeout(resolve, 675));
-  check(bytesEqual(socket.sent[2], field(4, [8, 7, ...field(2, [0])])), 'The channel was not zeroed');
+  check(bytesEqual(socket.sent[2], field(4, [8, 7, ...field(2, [0, 0, 0])])), 'Channels were not zeroed');
   check(bytesEqual(socket.sent[3], [50, 0]), 'The official stop request was not sent');
   check(node('test-status').textContent.includes('已发送停止请求'), 'The panel did not show the result');
   check(node('records').textContent.includes('official_panel_test'), 'No record of the test');
