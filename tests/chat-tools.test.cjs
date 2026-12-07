@@ -39,7 +39,7 @@ test('browser registration exposes verified Roche tools without network activity
   class Socket { constructor() { connections++; } }
   const sandbox = { window: { WebSocket: Socket, RochePlugin: { register(value) { definition = value; } } } };
   vm.runInNewContext(fs.readFileSync(require.resolve('../device-link.js'), 'utf8'), sandbox, { timeout: 1000 });
-  assert.equal(definition.version, '0.3.0');
+  assert.equal(definition.version, '0.3.1');
   assert.equal(definition.chat.tools.length, 3);
   assert.equal(definition.chat.tools[0].execute().bridgeConnected, false);
   assert.equal(connections, 0);
@@ -196,8 +196,9 @@ test('chat connect opens local Intiface, scans, and survives opening and closing
 });
 
 test('connection failure returns an actual failure without claiming device detection', async () => {
+  const attempted = [];
   class OfflineSocket {
-    constructor() { queueMicrotask(() => this.onerror()); }
+    constructor(url) { attempted.push(url); queueMicrotask(() => { this.onerror(); this.onclose(); }); }
     close() {}
   }
   const link = new DeviceLink(OfflineSocket);
@@ -208,4 +209,25 @@ test('connection failure returns an actual failure without claiming device detec
   assert.deepEqual(result.devices, []);
   assert.equal(result.receipt.state, 'failed');
   assert.equal(link.ws, null);
+  assert.deepEqual(attempted, ['ws://127.0.0.1:12345/', 'ws://[::1]:12345/']);
+  assert.match(result.status, /没连上 Intiface Central/);
+});
+
+test('a saved address is used by the chat tool and browser policy errors are reported separately', async () => {
+  let definition;
+  const attempted = [];
+  const sandbox = {
+    window: {
+      localStorage: { getItem: () => 'wss://localhost:54321' },
+      WebSocket: class { constructor(url) { attempted.push(url); throw Object.assign(Error('policy failure'), { name: 'SecurityError' }); } },
+      RochePlugin: { register(value) { definition = value; } }
+    },
+    URL, clearTimeout, clearInterval
+  };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../device-link.js'), 'utf8'), sandbox, { timeout: 1000 });
+  const tool = definition.chat.tools.find(tool => tool.id === 'connect_intiface');
+  const result = await tool.execute({}, connectContext);
+  assert.deepEqual(attempted, ['wss://localhost:54321/']);
+  assert.equal(result.reason, 'browser_blocked');
+  assert.match(result.status, /浏览器拦截/);
 });

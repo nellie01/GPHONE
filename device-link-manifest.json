@@ -1,9 +1,9 @@
 {
-  "hash": "e59ec8cd74982feccadb197167d495a3af1c8306c6e2f6d82b5a897eaf086f58",
-  "version": "0.3.0",
+  "hash": "c2fde702b201c1b0bc995e08a7a2dd63b1801b2063f55ffbfabe4163b394287d",
+  "version": "0.3.1",
   "id": "roche-device-link",
   "name": "设备连接",
-  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.3.0",
+  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/main/device-link.js?v=0.3.1",
   "permissions": [
     "ui",
     "chat"
