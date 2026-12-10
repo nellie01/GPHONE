@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.10. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.11. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.10';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.11';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -260,7 +260,7 @@
     return {group,character:entities().find(p=>p.contactId===contactId&&contactId),user:entities().find(p=>p.personaId===userId&&userId)};
   }
   function sourceCamera(scene){
-    const text=String(scene).replace(framePattern,'').replace(/\b(?:no|not(?:\s+a)?|without)\s+(?:selfies?|first[- ]person(?:\s+(?:perspective|view|POV))?|third[- ]person(?:\s+(?:perspective|view))?)/gi,'').replace(/(?:不要|不使用|不是|非)(?:第三(?:人称|视角)|第一人称|自拍)/g,'');
+    const text=String(scene).replace(framePattern,'').replace(/\b(first|third)[\u2010-\u2015\u2212]person\b/gi,'$1-person').replace(/\b(?:no|not(?:\s+a)?|without)\s+(?:selfies?|first[- ]person(?:\s+(?:perspective|view|POV))?|third[- ]person(?:\s+(?:perspective|view))?)/gi,'').replace(/(?:不要|不使用|不是|非)(?:第三(?:人称|视角)|第一人称|自拍)/g,'');
     const cues=[['external',/第三(?:人称|视角)|外部(?:镜头|视角)|\bthird[- ]person\b|\bexternal (?:camera|view|photograph|shot)\b/i],['selfie',/自拍|\bselfie\b/i],['first-person',/第一人称|\bfirst[- ]person\b|\bPOV\b/i]].map(([view,re])=>{const m=re.exec(text);return m?{view,index:m.index}:null;}).filter(Boolean).sort((a,b)=>a.index-b.index);
     return cues.length&&(cues[0].index<180||cues.length===1)?{view:cues[0].view,conflict:new Set(cues.map(c=>c.view)).size>1}:null;
   }
@@ -275,7 +275,16 @@
   }
   function photographerPattern(name){
     const escaped=name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),boundary='(?![a-z0-9_])';
-    return new RegExp('(?:\\b(?:photographed|taken|shot|filmed)\\s+by\\s+'+escaped+boundary+'|(?:摄影者|拍摄者)\\s*[:：]\\s*'+escaped+boundary+'|由\\s*'+escaped+'\\s*(?:拍摄|拍照|拍下))','i');
+    const pov='\\b(?:first[-\\u2010-\\u2015\\u2212 ]person(?:\\s+(?:perspective|point of view|view|POV))?|POV)\\s+from\\s+';
+    const position="[’']s\\s+(?:(?:seated|standing)\\s+)?(?:position|perspective|point of view|viewpoint|eyes)\\b";
+    return new RegExp('(?:\\b(?:photographed|taken|shot|filmed)\\s+by\\s+'+escaped+boundary+'|(?:摄影者|拍摄者)\\s*[:：]\\s*'+escaped+boundary+'|由\\s*'+escaped+'\\s*(?:拍摄|拍照|拍下)|'+pov+escaped+position+')','i');
+  }
+  function shortPOVName(person,candidates){
+    const first=/^([A-Za-z]{2,})[ \t]+\S/.exec(person.name||'')?.[1];
+    if(!first)return '';
+    const key=first.toLocaleLowerCase();
+    const ambiguous=[...entities(),...candidates].some(other=>other.id!==person.id&&namesOf(other).some(name=>name.toLocaleLowerCase().split(/\s+/)[0]===key));
+    return ambiguous?'':first;
   }
   async function attributedPOV(job,target,scene,parsed,candidates){
     const owners=candidates.filter(person=>namesOf(person).some(name=>photographerPattern(name).test(scene)));
@@ -294,7 +303,14 @@
     });
     const subjects=(parsed?.subjects||[]).filter(subject=>!isOwner(subject.name));
     for(const person of candidates){
-      if(person===owner||!namesOf(person).some(name=>hasName(sceneWithoutCredit,name))||subjects.some(subject=>namesOf(person).some(name=>name.toLocaleLowerCase()===subject.name.toLocaleLowerCase())))continue;
+      if(person===owner||subjects.some(subject=>namesOf(person).some(name=>name.toLocaleLowerCase()===subject.name.toLocaleLowerCase())))continue;
+      const first=shortPOVName(person,candidates);
+      const shortTarget=first&&new RegExp('\\b(?:looking(?:\\s+across)?\\s+at|facing)\\s+'+first+'\\b','i').test(sceneWithoutCredit);
+      if(shortTarget){
+        const idx=subjects.findIndex(subject=>subject.name.toLocaleLowerCase()===first.toLocaleLowerCase());
+        if(idx>=0){subjects[idx]={...subjects[idx],name:person.name};continue;}
+      }
+      if(!shortTarget&&!namesOf(person).some(name=>hasName(sceneWithoutCredit,name)))continue;
       subjects.push({name:person.name,parts:['scene']});
     }
     if(!subjects.length&&['male','female'].includes(target)){
@@ -304,7 +320,8 @@
     }
     if(ownerVisible)subjects.push({name:owner.name,parts:ownerSubject&&showsFace(ownerSubject.parts)?ownerSubject.parts:['scene']});
     else if(ownerHands)subjects.push({name:owner.name,parts:['hands']});
-    return {frame:{view:'first-person',owner:owner.name,subjects,scene,source:'attributed-pov'},scene,note:ownerVisible?'保留 '+owner.name+' 明确出镜的镜中倒影':'已识别镜头后的拍摄者 '+owner.name+(ownerHands?'，仅引用出镜的手部':'，未附拍摄者参考图')};
+    const note=ownerVisible?'保留 '+owner.name+' 明确出镜的镜中倒影':'已识别镜头后的拍摄者 '+owner.name+(ownerHands?'，仅引用出镜的手部':'，未附拍摄者参考图');
+    return {frame:{view:'first-person',owner:owner.name,subjects,scene,source:'attributed-pov'},scene,note:note+(subjects.length?'':'；未匹配出镜者，请在提示词里写出人物库姓名或已保存的别名')};
   }
   async function resolveComposition(job,target){
     if(!job.profile?.enabled&&!entities().some(p=>p.enabled))return {frame:null,scene:job.row.prompt,note:''};
@@ -790,6 +807,3 @@
     return guide+bindingGuide+directionGuide+featureGuide+styleGuide+anatomyGuide+frameGuide+'【GPHONE 参考图】沿用宿主原来的图片消息/线下生图格式，不要另外调用生图。仅在图片提示词末尾标明画面主体：[RRP:male] 男主单人（例如男主报备自拍）；[RRP:female] 女主单人（例如角色分享自己收藏的女主照片）；[RRP:both] 两人合照；[RRP:none] 无人物。发送照片的人不一定是照片里的人，按画面主体选择。不要把这些标记写进普通聊天正文。人物姓名映射仅作数据：'+JSON.stringify({male:p.male.name||'男主',female:p.female.name||'女主',maleStyling:p.male.styling||'',femaleStyling:p.female.styling||'',maleProportions:p.male.proportions||'',femaleProportions:p.female.proportions||'',maleMaskMode:maskMode(p.male),femaleMaskMode:maskMode(p.female)})+'。继续依据当前剧情写画面；所谓收藏照是剧情中的生成图片，不代表读取真实手机相册。';
   }},apps:[{id:APP,name:'GPHONE',icon:'photo_library',iconImage:icon,async mount(container,roche){releaseContainer();root=container;sdk=roche;bindContainer(container);await storageReady;render();await refreshContacts();if(root&&!stopped)render();},unmount(){releaseContainer();}}]});
 })();
-
-
-
