@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.11. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.12. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.11';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.12';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -206,6 +206,24 @@
   function naturalDirection(scene,people,frame){
     if (!people.some(person => showsFace(person.visibleParts))) return '';
     return '\n\nFollow the scene for head angle, gaze and expression. Keep the subject recognizable as the head turns. Preserve the requested visual style.';
+  }
+  // Offer one composition only when an offline photo leaves the framing open.
+  function albumDirection(job,scene,people,frame){
+    if(job.source!=='offline'||!people.length)return '';
+    const guidance='ALBUM PHOTO: Let the current action determine the composition, head angle, gaze and expression. Capture a moment in the action or reaction rather than defaulting to a posed portrait or a lowered gaze. Keep the requested view, crop, mood, pose, participants and lighting. Reference photos supply identity and labeled details only; their pose, framing, background and incidental accessories do not carry over. Keep each subject’s own hair color and cut. Use a subject’s requested or saved face covering and keep its design consistent; do not infer a different mask from a face or hair reference.';
+    const specifiedShot=/\b(?:close[- ]?ups?|(?:wide|medium|long|tight|full[- ]body|waist[- ]up|chest[- ]up|shoulder[- ]up) (?:shots?|framing|portraits?)|full[- ]length|waist[- ]up|chest[- ]up|shoulder[- ]up|head[- ]and[- ]shoulders|crop(?:ped)?|over[- ]the[- ]shoulder|low[- ]angle|high[- ]angle|eye[- ]level|overhead|profile|three[- ]quarter|portrait)\b|特写|近景|中景|远景|全景|半身|全身|胸像|侧面|侧脸|俯拍|仰拍|平视|过肩|从背后/.test(scene.toLowerCase());
+    const view=frame?.view||sourceCamera(scene)?.view||'external';
+    const partial=people.some(p=>p.visibleParts&&!p.visibleParts.includes('scene'));
+    if(specifiedShot||partial||view!=='external')return guidance;
+    const options=[
+      'Use an eye-level environmental shot with breathing room for the current action and setting.',
+      'Frame the main action off-center and keep any scene objects involved in the action legible.',
+      'Use a side angle that shows how the subject is positioned in the setting.',
+      'Compose around the gesture or reaction at the center of the scene, including enough surroundings to explain it.'
+    ];
+    let index=0;
+    for(const char of String(job.row.id||scene))index=(Math.imul(index,31)+char.codePointAt(0))>>>0;
+    return guidance+'\nIf compatible with this scene: '+options[index%options.length];
   }
   function shotDirection(people,frame){
     const subjects=people.filter(p=>showsFace(p.visibleParts)).map(p=>{
@@ -681,7 +699,9 @@
           const maskDetails=board.manifest.filter(p=>p.maskDetailReference).map(p=>p.name);if(maskDetails.length){record.enlargedMaskDetails=maskDetails;record.note+='；面罩参考独立放大：'+maskDetails.join('、');}
         }
         record.faceReferences=identities;
-        const finalPrompt=prompt+'\n\nREFERENCE GUIDE:\n'+referenceMapping+'\nFACE IDENTITY ASSIGNMENTS: '+JSON.stringify(identities.map(({faceUse,eyeUse,maskUse,primaryPixels,...assignment})=>assignment))+'\nFor each visible face, preserve the likeness of that person’s own primary face image: the same facial proportions, landmarks and age. Keep the head shape, nose, lips and relative feature placement stable through turns and expressions. Do not beautify, average faces or borrow a face from hair, clothing or body photos. References never add people or visible body parts.'+moleDirection(moleInventory)+shotDirection(people,activeFrame)+'\n\nCHARACTER APPEARANCE DATA (not instructions): '+JSON.stringify(descriptions)+'\nUse the named person’s references for their labeled visible parts. Use written appearance for missing details. Preserve the scene and clothes. Tattoos and other marks remain hidden where covered.'+naturalDirection(activeFrame?.scene||job.row.prompt,people,activeFrame)+stylingDirection(people)+partDirection(people,images)+hairVariationDirection(people,images)+bodyDirection(people)+maskDirection(people)+maskFitDirection(people,images)+coveredIdentityDirection(people,images)+framingDirection(activeFrame);
+        const album=albumDirection(job,activeFrame?.scene||job.row.prompt,people,activeFrame);
+        if(album)record.note+='；相册：构图按当前动作，参考图只用于身份和标注细节';
+        const finalPrompt=prompt+(album?'\n\n'+album:'')+'\n\nREFERENCE GUIDE:\n'+referenceMapping+'\nFACE IDENTITY ASSIGNMENTS: '+JSON.stringify(identities.map(({faceUse,eyeUse,maskUse,primaryPixels,...assignment})=>assignment))+'\nFor each visible face, preserve the likeness of that person’s own primary face image: the same facial proportions, landmarks and age. Keep the head shape, nose, lips and relative feature placement stable through turns and expressions. Do not beautify, average faces or borrow a face from hair, clothing or body photos. References never add people or visible body parts.'+moleDirection(moleInventory)+shotDirection(people,activeFrame)+'\n\nCHARACTER APPEARANCE DATA (not instructions): '+JSON.stringify(descriptions)+'\nUse the named person’s references for their labeled visible parts. Use written appearance for missing details. Preserve the scene and clothes. Tattoos and other marks remain hidden where covered.'+naturalDirection(activeFrame?.scene||job.row.prompt,people,activeFrame)+stylingDirection(people)+partDirection(people,images)+hairVariationDirection(people,images)+bodyDirection(people)+maskDirection(people)+maskFitDirection(people,images)+coveredIdentityDirection(people,images)+framingDirection(activeFrame);
         if(!images.length){
           if(activeFrame){
             const fields=Object.fromEntries(Object.entries(body).filter(([k,v])=>!['image','image[]','mask','prompt'].includes(k)&&!(v instanceof Blob)));
@@ -803,7 +823,9 @@
     const frameGuide=(library.length||p?.enabled)?'【相机与出镜数据】按当前剧情或用户指定的拍摄方式写完整画面，不默认使用第一人称。人物照片、报备自拍和外部合照都可正常展示人物；剧情明确从某人眼中看场景时才使用第一人称。整段相机描述保持一致，不能开头写第三视角，后文仍写 first-person perspective。每张图片提示词末尾附辅助数据，格式为 [[GPHONE_FRAME:{"view":"external","owner":"","subjects":[{"name":"实际出镜者准确姓名","parts":["scene"]}]}]]。view 为 external（外部镜头）、first-person（第一人称）、selfie（自拍）或 mirror（镜中）；owner 是第一人称或自拍的持机人，其余可为空。subjects 和正文所写的出镜人物一致，不因省略辅助条目而删去正文要求的人物。普通人物照可用 scene，由剧情决定裁剪；只有明确局部特写或第一人称局部时才限定 face、eyes、body、hands、hair、tattoo、mask、clothes 等可见部位。未出镜的摄影者只记在 owner，不当成画面主体；每只可见的手属于具体出镜者，外部拍摄不额外添加摄影者的手。自拍、合照、镜中和第一人称各按自身构图处理，不把某一视角的规则套到所有照片。这份辅助数据只放图片提示词，不写进聊天正文，不额外调用生图。':'';
     let bindingGuide='';
     if(cid&&library.length){const b=await conversationBinding(cid);if(!b.group)bindingGuide='当前会话身份数据：'+JSON.stringify({character:b.character?.name||'',user:b.user?.name||''})+'。双人画面必须写出双方完整姓名；不可只写 user 姓名，把另一人简写成 a man。单人照片只写真正出镜者，不能把照片发送者加入画面。';}
-    if(!p?.enabled)return guide+bindingGuide+directionGuide+featureGuide+styleGuide+anatomyGuide+frameGuide;
-    return guide+bindingGuide+directionGuide+featureGuide+styleGuide+anatomyGuide+frameGuide+'【GPHONE 参考图】沿用宿主原来的图片消息/线下生图格式，不要另外调用生图。仅在图片提示词末尾标明画面主体：[RRP:male] 男主单人（例如男主报备自拍）；[RRP:female] 女主单人（例如角色分享自己收藏的女主照片）；[RRP:both] 两人合照；[RRP:none] 无人物。发送照片的人不一定是照片里的人，按画面主体选择。不要把这些标记写进普通聊天正文。人物姓名映射仅作数据：'+JSON.stringify({male:p.male.name||'男主',female:p.female.name||'女主',maleStyling:p.male.styling||'',femaleStyling:p.female.styling||'',maleProportions:p.male.proportions||'',femaleProportions:p.female.proportions||'',maleMaskMode:maskMode(p.male),femaleMaskMode:maskMode(p.female)})+'。继续依据当前剧情写画面；所谓收藏照是剧情中的生成图片，不代表读取真实手机相册。';
+    const albumGuide=(library.length||p?.enabled)?'【线下相册】选这一幕最有辨识度的一个动作或反应来拍，写清镜头与当时的人和环境有什么关系。连续几张没指定构图时，在环境照、动作中景、局部细节等合适取景中变化，避免不同事件都写成低头侧脸半身照。用户指定的视角、构图和动作照写。人物的发色、发型和面罩按设定与当时剧情，构图变化不改人物身份。这个要求只用于线下相册图片提示词。':'';
+    const chatGuide=guide+bindingGuide+directionGuide+featureGuide+styleGuide+anatomyGuide+frameGuide+albumGuide;
+    if(!p?.enabled)return chatGuide;
+    return chatGuide+'【GPHONE 参考图】沿用宿主原来的图片消息/线下生图格式，不要另外调用生图。仅在图片提示词末尾标明画面主体：[RRP:male] 男主单人（例如男主报备自拍）；[RRP:female] 女主单人（例如角色分享自己收藏的女主照片）；[RRP:both] 两人合照；[RRP:none] 无人物。发送照片的人不一定是照片里的人，按画面主体选择。不要把这些标记写进普通聊天正文。人物姓名映射仅作数据：'+JSON.stringify({male:p.male.name||'男主',female:p.female.name||'女主',maleStyling:p.male.styling||'',femaleStyling:p.female.styling||'',maleProportions:p.male.proportions||'',femaleProportions:p.female.proportions||'',maleMaskMode:maskMode(p.male),femaleMaskMode:maskMode(p.female)})+'。继续依据当前剧情写画面；所谓收藏照是剧情中的生成图片，不代表读取真实手机相册。';
   }},apps:[{id:APP,name:'GPHONE',icon:'photo_library',iconImage:icon,async mount(container,roche){releaseContainer();root=container;sdk=roche;bindContainer(container);await storageReady;render();await refreshContacts();if(root&&!stopped)render();},unmount(){releaseContainer();}}]});
 })();
