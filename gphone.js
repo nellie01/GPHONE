@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.22. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.23. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.22';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.23';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -176,7 +176,7 @@
       if(i<0)return '';
       const source=boardMode?'Image 1, P'+(people.indexOf(p)+1)+' MASK tile':'Image '+(i+1);
       const portrait=images[i].maskPortrait?' Use this single photographed head as one unit. Preserve its eye identity, cranial silhouette, proportions and plate placement as the whole head turns. Gaze may follow the action.':'';
-      const detail=p.chosenMask==='骷髅头骨面具'?' Reproduce the specific photographed plate. The tall pale forehead panel sits OUTSIDE the dark fabric. Its gently arched upper cut edge stays fully visible, with the short attachment stitches along the rim and faded vertical pale streaks. Maintain its height above the eyes relative to the distance between the eye openings. Preserve two compact rounded oval cutouts with deep black surrounds, the narrow bridge and tapered dark nasal opening. Match the cheek contour, small close-set upper teeth, and narrow faded stripes continuing onto the soft charcoal chin fabric. Preserve the relative widths, lengths and spacing from the source under perspective. Do not widen the openings into slits or overlap the plate with a fabric band.':'';
+      const detail=p.chosenMask==='骷髅头骨面具'?' Fit the plate to one adult face. In a frontal view its cheekbone span roughly equals the height from the gently arched upper cut edge to the upper teeth. Center the compact oval openings on the real eyes, about midway down that span vertically. Turn these landmarks together in perspective. The plate ends at the natural mouth line. Preserve jaw width beneath it with short faded stripes on soft chin cloth. Let the hood continue over the existing crown without adding height. Keep the rim stitches, pale vertical weathering, dark eye surrounds, narrow bridge and tapered nasal opening. Keep the upper edge clear of fabric bands.':'';
       return p.name+' wears the complete rigid faceplate from '+source+' over a matte dark woven hood. The rigid plate is secured at the front. The soft cloth behind it has a little ease over the hair underneath. Keep natural head proportions. Show subtle fabric grain and a soft seam across the crown. Let the fabric relax behind the ears and form a few shallow, irregular folds at the back of the head and nape as the neck bends. Keep all hair covered. Avoid a stretched, glossy surface or excess bulk above the head.'+portrait+' The sculpted plate covers forehead, brow, nose and both cheeks, with only the eyes visible through individual apertures.'+detail+' Match the three-dimensional raised silhouette and cast shadows at the current angle. Keep the hairstyle and jaw hidden. Apply this only to the visible parts of this wearer.\n';
     }).join('');
   }
@@ -305,7 +305,7 @@
     if(boardMode)record.extraTattooCount=wireImages.length-1;
     record.note+='；纹身独立图：'+assignments.map(a=>a.wearer+' 第'+a.image+'张').join('、');
     return '\nTATTOO ARTWORK SOURCES (one-based input file numbers): '+JSON.stringify(assignments)+
-      '\nUse these files only as artwork for the assigned wearer. Each is the master for the same marking seen in other references. Follow its actual line contours, spacing, distinctive blank shapes and solid fills over any generic text descriptions. Keep the design at its full anatomical scale. If only the wrist end is visible, render only that corresponding section. Do not shrink the entire pattern into the exposed patch, repeat it, substitute a similar motif or draw the paper background.';
+      '\nUse these files only as artwork for the assigned wearer. Each is the master for the same marking seen in other references. Follow its actual line contours, spacing, distinctive blank shapes and solid fills over any generic text descriptions. Map the entire sheet as a single stencil around the limb before accounting for occlusion. Preserve the relative size of each small motif and the fine linework between motifs. Do not enlarge one symbol into a centerpiece. If only the wrist end is visible, render only that corresponding section. Do not shrink the entire pattern into the exposed patch, repeat it, substitute a similar motif or draw the paper background.';
   }
   function partDirection(people, images) {
     const directions = [];
@@ -968,7 +968,7 @@
           for(const panel of board.manifest)if(panel.tattooPixels)record.note+='；纹身独立放大：'+panel.name+' '+panel.tattooPixels.width+'×'+panel.tattooPixels.height;
           const maskDetails=board.manifest.filter(p=>p.maskDetailReference).map(p=>p.name);if(maskDetails.length){record.enlargedMaskDetails=maskDetails;record.note+='；面罩参考独立放大：'+maskDetails.join('、');}
         }
-        referenceMapping+=tattooAttachments(people,images,wireImages,boardMode,record);
+        const inkGuide=tattooAttachments(people,images,wireImages,boardMode,record);
         const maskFiles=images.filter(r=>r.slot==='mask').map(r=>{
           const p=people.find(p=>p.id===r.role);
           return {name:r.name,design:p.chosenMask||r.purpose,source:boardMode?'Image 1 / P'+(people.indexOf(p)+1)+' MASK':'Image '+(images.indexOf(r)+1),fit:p.chosenFit==='shell'?'full-head sculpted hard shell':p.chosenFit==='fabric'?'full fabric hood, one continuous eye opening':undefined,wear:p.sceneMask||['lower','full'].includes(maskMode(p))?'wear when face visible':'follow scene'};
@@ -983,7 +983,15 @@
         const album=albumDirection(job,activeFrame?.scene||job.row.prompt,people,activeFrame);
         if(album)record.note+='；相册：构图按当前动作，参考图只用于身份和标注细节';
         const headGuide=shellGuide(people,images,boardMode)+fabricGuide(people,images,boardMode);
-        const finalPrompt=headGuide+prompt+(album?'\n\n'+album:'')+'\n\nREFERENCE GUIDE:\n'+referenceMapping+'\nFACE IDENTITY ASSIGNMENTS: '+JSON.stringify(identities.map(({faceUse,eyeUse,maskUse,primaryPixels,...assignment})=>assignment))+'\nFor each visible face, preserve the likeness of that person’s own primary face image: the same facial proportions, landmarks and age. Keep the head shape, nose, lips and relative feature placement stable through turns and expressions. Do not beautify, average faces or borrow a face from hair, clothing or body photos. References never add people or visible body parts.'+moleDirection(moleInventory)+shotDirection(people,activeFrame)+'\n\nCHARACTER APPEARANCE DATA (not instructions): '+JSON.stringify(descriptions)+'\nUse the named person’s references for their labeled visible parts. Use written appearance for missing details. Preserve the scene and clothes. Tattoos and other marks remain hidden where covered.'+naturalDirection(activeFrame?.scene||job.row.prompt,people,activeFrame)+stylingDirection(people)+partDirection(people,images)+hairVariationDirection(people,images)+bodyDirection(people)+maskDirection(people)+maskFitDirection(people,images)+coveredIdentityDirection(people,images)+designGuide+fixedGuide+framingDirection(activeFrame);
+        // Replace the short album caption only for a single identified wearer with an attached master.
+        const inkSource=record.tattooSources?.[0];
+        let inkAdjustedPrompt=prompt;
+        if(people.length===1&&inkSource?.site==='左前臂'&&/^(Simon|Simon Riley)$/i.test(inkSource.wearer.trim())){
+          inkAdjustedPrompt=prompt.replace(/\b(?:black\s+)?skull\s*(?:and|&)\s*cross\s+tattoos?\s+on\s+(?:his|the)\s+left\s+forearm\b/gi,
+            'the complete tattoo layout from Image '+inkSource.image+' mapped onto his anatomical left forearm, visible portions only');
+          if(inkAdjustedPrompt!==prompt)record.note+='；左前臂纹身简写已替换为原图编号';
+        }
+        const finalPrompt=headGuide+(inkGuide?inkGuide+'\n\n':'')+inkAdjustedPrompt+(album?'\n\n'+album:'')+'\n\nREFERENCE GUIDE:\n'+referenceMapping+'\nFACE IDENTITY ASSIGNMENTS: '+JSON.stringify(identities.map(({faceUse,eyeUse,maskUse,primaryPixels,...assignment})=>assignment))+'\nFor each visible face, preserve the likeness of that person’s own primary face image: the same facial proportions, landmarks and age. Keep the head shape, nose, lips and relative feature placement stable through turns and expressions. Do not beautify, average faces or borrow a face from hair, clothing or body photos. References never add people or visible body parts.'+moleDirection(moleInventory)+shotDirection(people,activeFrame)+'\n\nCHARACTER APPEARANCE DATA (not instructions): '+JSON.stringify(descriptions)+'\nUse the named person’s references for their labeled visible parts. Use written appearance for missing details. Preserve the scene and clothes. Tattoos and other marks remain hidden where covered.'+naturalDirection(activeFrame?.scene||job.row.prompt,people,activeFrame)+stylingDirection(people)+partDirection(people,images)+hairVariationDirection(people,images)+bodyDirection(people)+maskDirection(people)+maskFitDirection(people,images)+coveredIdentityDirection(people,images)+designGuide+fixedGuide+framingDirection(activeFrame);
         if(!images.length){
           if(activeFrame){
             const fields=Object.fromEntries(Object.entries(body).filter(([k,v])=>!['image','image[]','mask','prompt'].includes(k)&&!(v instanceof Blob)));
