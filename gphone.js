@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.20. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.21. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.20';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.21';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -161,7 +161,7 @@
       const source=boardMode?'Image 1, P'+(people.indexOf(p)+1)+' MASK tile':'Image '+(i+1);
       const portrait=images[i].maskPortrait?' Use this single photographed head as one unit. Preserve its eye identity, cranial silhouette, proportions and plate placement as the whole head turns. Gaze may follow the action.':'';
       const detail=p.chosenMask==='骷髅头骨面具'?' Reproduce the specific photographed plate. The tall pale forehead panel sits OUTSIDE the dark fabric. Its gently arched upper cut edge stays fully visible, with the short attachment stitches along the rim and faded vertical pale streaks. Maintain its height above the eyes relative to the distance between the eye openings. Preserve two compact rounded oval cutouts with deep black surrounds, the narrow bridge and tapered dark nasal opening. Match the cheek contour, small close-set upper teeth, and narrow faded stripes continuing onto the soft charcoal chin fabric. Preserve the relative widths, lengths and spacing from the source under perspective. Do not widen the openings into slits or overlap the plate with a fabric band.':'';
-      return p.name+' wears the complete rigid faceplate from '+source+' over a thin close-fitting dark fabric underlayer. Keep the crown low and rounded, following the natural skull without extra height or a cap brim.'+portrait+' The sculpted plate covers forehead, brow, nose and both cheeks, with only the eyes visible through individual apertures.'+detail+' Match the three-dimensional raised silhouette and cast shadows at the current angle. Keep the hairstyle and jaw hidden. Apply this only to the visible parts of this wearer.\n';
+      return p.name+' wears the complete rigid faceplate from '+source+' over a matte dark woven hood. The rigid plate is secured at the front. The soft cloth behind it has a little ease over the hair underneath. Keep natural head proportions. Show subtle fabric grain and a soft seam across the crown. Let the fabric relax behind the ears and form a few shallow, irregular folds at the back of the head and nape as the neck bends. Keep all hair covered. Avoid a stretched, glossy surface or excess bulk above the head.'+portrait+' The sculpted plate covers forehead, brow, nose and both cheeks, with only the eyes visible through individual apertures.'+detail+' Match the three-dimensional raised silhouette and cast shadows at the current angle. Keep the hairstyle and jaw hidden. Apply this only to the visible parts of this wearer.\n';
     }).join('');
   }
   function reconcileMaskText(prompt,people,images){
