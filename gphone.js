@@ -1,13 +1,13 @@
-/* GPHONE · 0.6.19. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.20. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.19';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.20';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
   let status = '正在检查线下生图连接…';
   const slots={face:'脸部',faceAngle:'备用脸部（主图为空时引用）',eyes:'眼部',hair:'发型 / 发色',body:'身材',tattoo:'纹身',mask:'面罩',outfit:'穿着',custom:'自定义'};
-  const isFaceReference=ref=>ref.slot==='face'||ref.slot==='faceAngle';
+  const isFaceReference=ref=>ref.maskPortrait===true||ref.slot==='face'||ref.slot==='faceAngle';
   const showsFace=parts=>!parts||parts.some(part=>part==='scene'||part==='face'||part==='eyes');
   const OLD_MASK_HAIR_STYLE='黑色骷髅半脸面罩，覆盖鼻口和下巴，可自然衔接颈部布料；眉眼、额头、耳朵和头发露出，不戴包住头顶的全头头套。浅棕偏金的短发，顶部蓬松有层次，有自然微弯和清楚的发束纹理，少量碎发随动作自然落在额前，鬓角利落。保留本人五官与年龄，眉眼自然有精神，不额外添加深额纹、拉高发际线或用磨皮换成另一张脸。头部角度、表情和视线跟随剧情。';
   const PREVIOUS_MASK_HAIR_STYLE='黑色弹力布料骷髅巴拉克拉瓦头套，上部向后褪下或卷下，露出眉眼、额头、耳朵与头发；下半部仍是巴拉克拉瓦的连续布筒，贴合鼻口、下巴并自然延伸至颈部，保留布料褶皱和骷髅图案，不改成耳挂口罩、医用口罩、硬壳呼吸器或脸部彩绘。浅棕偏金的短发，顶部蓬松有层次，有自然微弯和清楚的发束纹理，少量碎发随动作自然落在额前，鬓角利落。保留本人五官与年龄，眼型、眼距、眉形和虹膜颜色按眼部参考，没有眼部图时按脸部参考；不额外添加深额纹、拉高发际线或换脸。头部角度、表情和视线跟随剧情。';
@@ -78,8 +78,9 @@
     if(Object.prototype.hasOwnProperty.call(fits,m.fit))return m.fit;
     return m.name.trim()==='骷髅头骨面具'?'shell':'inherit';
   }
+  const portraitChoice=m=>m.usePortrait??(m.name.trim()==='骷髅头骨面具');
   function maskList(p){
-    const first=p.images?.mask?[{name:p.maskName||'原款',image:p.images.mask,fit:p.firstMaskFit,scenes:p.maskScenes||[],keywords:p.maskKeywords||''}]:[];
+    const first=p.images?.mask?[{name:p.maskName||'原款',image:p.images.mask,fit:p.firstMaskFit,usePortrait:p.firstMaskPortrait,scenes:p.maskScenes||[],keywords:p.maskKeywords||''}]:[];
     return first.concat(p.extraMasks||[]);
   }
   const maskPlaces=[
@@ -158,8 +159,9 @@
       const i=images.findIndex(r=>r.role===p.id&&r.slot==='mask');
       if(i<0)return '';
       const source=boardMode?'Image 1, P'+(people.indexOf(p)+1)+' MASK tile':'Image '+(i+1);
-      const detail=p.chosenMask==='骷髅头骨面具'?' A weathered ivory skull plate extends from high on the forehead across both temples and cheekbones. Two separate deep dark orbital openings frame the eyes. Preserve the black nasal cavity, sculpted upper teeth and elongated vertical stripes continuing down the dark jaw fabric as in the reference.':'';
-      return p.name+' wears the complete rigid faceplate from '+source+' over a closed dark hood. The hood conceals all hair, ears and neck. The sculpted plate covers forehead, brow, nose and both cheeks, with only the eyes visible through individual apertures.'+detail+' Match the three-dimensional raised silhouette and cast shadows at the current angle. Keep the hairstyle and jaw hidden. Apply this only to the visible parts of this wearer.\n';
+      const portrait=images[i].maskPortrait?' Use this single photographed head as one unit. Preserve its eye identity, cranial silhouette, proportions and plate placement as the whole head turns. Gaze may follow the action.':'';
+      const detail=p.chosenMask==='骷髅头骨面具'?' Reproduce the specific photographed plate. The tall pale forehead panel sits OUTSIDE the dark fabric. Its gently arched upper cut edge stays fully visible, with the short attachment stitches along the rim and faded vertical pale streaks. Maintain its height above the eyes relative to the distance between the eye openings. Preserve two compact rounded oval cutouts with deep black surrounds, the narrow bridge and tapered dark nasal opening. Match the cheek contour, small close-set upper teeth, and narrow faded stripes continuing onto the soft charcoal chin fabric. Preserve the relative widths, lengths and spacing from the source under perspective. Do not widen the openings into slits or overlap the plate with a fabric band.':'';
+      return p.name+' wears the complete rigid faceplate from '+source+' over a thin close-fitting dark fabric underlayer. Keep the crown low and rounded, following the natural skull without extra height or a cap brim.'+portrait+' The sculpted plate covers forehead, brow, nose and both cheeks, with only the eyes visible through individual apertures.'+detail+' Match the three-dimensional raised silhouette and cast shadows at the current angle. Keep the hairstyle and jaw hidden. Apply this only to the visible parts of this wearer.\n';
     }).join('');
   }
   function reconcileMaskText(prompt,people,images){
@@ -191,7 +193,7 @@
     const maskReason=!p.autoMask?'手动固定':direct?'正文点名':local?'场景 · '+place.label:tagged?'剧情选款':requested?'款名未匹配，使用默认':'未指定，使用默认';
     const fit=maskFit(choice);
     const mode=fit==='inherit'?maskMode(p):fit==='shell'?'full':fit;
-    return {...p,maskMode:mode,chosenFit:fit,chosenMask:choice.name,maskReason,sceneMask:Boolean(local||direct||tagged),images:{...p.images,mask:choice.image}};
+    return {...p,maskMode:mode,chosenFit:fit,maskPortrait:fit==='shell'&&portraitChoice(choice),chosenMask:choice.name,maskReason,sceneMask:Boolean(local||direct||tagged),images:{...p.images,mask:choice.image}};
   }
   function visibleReferences(people){
     return libraryReferences(people).filter(r=>{
@@ -321,7 +323,7 @@
     return {slot:'description',use:'own written garment description; no unseen print or trim is assumed'};
   }
   function referenceRouting(people,images){
-    return people.filter(p=>showsFace(p.visibleParts)).map(p=>({name:p.name,eyes:images.some(r=>r.role===p.id&&r.slot==='eyes')?'eyes':images.some(r=>r.role===p.id&&isFaceReference(r))?'face':'appearance'}));
+    return people.filter(p=>showsFace(p.visibleParts)).map(p=>({name:p.name,eyes:images.some(r=>r.role===p.id&&r.maskPortrait)?'mask':images.some(r=>r.role===p.id&&r.slot==='eyes')?'eyes':images.some(r=>r.role===p.id&&isFaceReference(r))?'face':'appearance'}));
   }
   function maskFitTargets(people,images){
     return people.filter(p=>maskMode(p)!=='off'&&(!p.visibleParts||p.visibleParts.includes('scene')||p.visibleParts.includes('face')||p.visibleParts.includes('mask'))&&(maskMode(p)!=='scene'||images.some(r=>r.role===p.id&&(r.slot==='mask'||r.slot==='custom'&&/面具|面罩|口罩|头套|mask|balaclava/i.test(r.purpose))))).map(p=>({name:p.name,mode:maskMode(p),patternReference:images.some(r=>r.role===p.id&&r.slot==='mask')?'own mask reference':'own visible reference and description',referenceSource:maskReferenceSource(p,images)}));
@@ -331,7 +333,7 @@
     return '\n\nMASK FIT AND PRINT REGISTRATION (conditional data): '+JSON.stringify(targets)+'\nApply ONLY when that subject is wearing a face covering in the requested scene. This guide does not add a mask or an offscreen face and does not override off mode, eye identity or the selected coverage. The selected mask tile alone determines material, pattern and upper edge. Use the face tile only for visible anatomy. In lower mode the design meets bare upper cheek skin at a fine flush seam across the nose bridge. The area between lower eyelids and the print is skin in natural light and shadow. No extra black band, folded lip, second layer or strap crossing the cheeks. Keep the sides and neck faithful to the selected design. In other modes reproduce only edging actually present in the selected mask. Fit cloth to the face only where the selected item is cloth. Preserve rigid sections, sculpted relief and cutouts exactly where shown. Maintain the proportions, spacing and coverage of the artwork. Where a skull is printed, teeth and sockets are ink on cloth, independent of real anatomy. Keep plain masks plain.';
   }
   function coveredIdentityDirection(people,images){
-    const targets=maskFitTargets(people,images).filter(p=>images.some(r=>r.name===p.name&&(isFaceReference(r)||r.slot==='eyes')));
+    const targets=maskFitTargets(people.filter(p=>!images.some(r=>r.role===p.id&&r.maskPortrait)),images).filter(p=>images.some(r=>r.name===p.name&&(isFaceReference(r)||r.slot==='eyes')));
     if(!targets.length)return '';
     return '\n\nVISIBLE IDENTITY UNDER A COVERING (conditional data): '+JSON.stringify(targets.map(p=>({name:p.name,mode:p.mode})))+'\nIf this person’s face reference is masked, use its VISIBLE anatomical cues for identity: eye shape and spacing, orbital and brow structure, visible nose bridge and upper-cheek proportions. A dedicated eye reference takes priority for these eye details; gaze and expression still follow the scene. Preserve the source person’s visible upper- and lower-lid contours, canthi, inter-eye distance, orbital proportions and iris color; preserve visible brow features where shown. A hair/style change does not authorize newly designed rounder eyes, harsher brows or a different face. Where a hood hides the brows, do not treat the hood seam as an eyebrow; use the person’s written appearance for missing brow detail. Distinguish the person’s eyelids and skin from cloth edges, eye-opening seams, printed skull sockets or face paint. If the person’s own face/eye reference clearly includes periocular makeup or camouflage, retain that referenced skin-applied detail where appropriate; do not convert it into another cloth rim or invent it from a mask-only accessory photo. Those garment and graphic details are not the person’s facial anatomy. Preserve the referenced anatomical relationships at the requested angle rather than replacing them with a generic handsome face, an exaggerated squint or a different orbital structure. A masked reference does not reveal the exact hidden lips, jaw or full face; use that person’s own unobstructed face reference or written appearance for missing anatomy when available, without claiming unseen details are known. With a lower-face covering, retain the visible identity while adapting the garment and print to it. Apply only to this named person’s requested visible parts; do not change another person or expose a hidden face.';
   }
@@ -393,13 +395,13 @@
   }
   async function referenceBoard(people,images,facesOnly=false){
     const columns=Math.min(3,people.length),rows=Math.ceil(people.length/columns),width=columns===2?1536:2048,pad=24,gap=24,title=88;
-    const details=facesOnly||people.length>3?[]:images.filter(r=>tattooRef(r)||r.slot==='mask'&&images.some(tattooRef));
+    const details=facesOnly||people.length>3?[]:images.filter(r=>tattooRef(r)||r.slot==='mask'&&!r.maskPortrait&&images.some(tattooRef));
     const detailCols=Math.min(3,details.length),detailRows=detailCols?Math.ceil(details.length/detailCols):0;
     const detailH=detailRows*720;
     const panelParts=p=>{const refs=images.filter(r=>r.role===p.id&&!details.includes(r)),face=refs.find(isFaceReference),eyes=refs.find(r=>r.slot==='eyes'),partial=p.visibleParts&&!p.visibleParts.includes('face')&&!p.visibleParts.includes('scene'),primary=partial?(refs.find(r=>r.slot==='body')||refs[0]):face||eyes,eyeDetail=eyes&&eyes!==primary?eyes:null,maskDetail=refs.find(r=>(r.slot==='mask'||r.slot==='custom'&&/面具|面罩|口罩|头套|mask|balaclava/i.test(r.purpose))&&r!==primary),extra=refs.filter(r=>r!==primary&&r!==eyeDetail&&r!==maskDetail);return {face,eyes,partial,primary,eyeDetail,maskDetail,extra};};
     const needed=Math.max(details.length?1100:1040,...people.map(p=>{const {eyeDetail,maskDetail,extra}=panelParts(p);return 700+(eyeDetail?300:0)+(maskDetail?360:0)+Math.ceil(extra.length/(extra.some(ref=>ref.slot==='tattoo')?2:3))*260;}));
     const height=facesOnly?960:Math.min(4096,pad*2+title+detailH+rows*needed+(rows-1)*gap),pw=Math.floor((width-pad*2-gap*(columns-1))/columns),ph=Math.floor((height-detailH-pad*2-title-gap*(rows-1))/rows);
-    const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);ctx.fillStyle='#222';ctx.font='bold 24px sans-serif';ctx.fillText('GPHONE / IDENTITY REFERENCES — NOT THE FINAL COMPOSITION',pad,32);ctx.font='18px sans-serif';ctx.fillText('Facial features only. Head angle, expression and gaze follow the written scene.',pad,60);ctx.fillText('Tiles are independently resized. Their size does NOT indicate head size or body proportions.',pad,84);
+    const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);ctx.fillStyle='#222';ctx.font='bold 24px sans-serif';ctx.fillText('GPHONE / IDENTITY REFERENCES — NOT THE FINAL COMPOSITION',pad,32);ctx.font='18px sans-serif';ctx.fillText('Use labeled details. Head angle, expression and gaze follow the written scene.',pad,60);ctx.fillText('Tiles are independently resized. Their size does NOT indicate head size or body proportions.',pad,84);
     const manifest=[];
     const draw=async(ref,x,y,w,h,label)=>{
       ctx.fillStyle='#f3f3f3';ctx.fillRect(x,y,w,h);ctx.fillStyle='#222';ctx.font='bold 19px sans-serif';ctx.fillText(label,x+8,y+25,w-16);
@@ -411,12 +413,12 @@
       const p=people[i],x=pad+(i%columns)*(pw+gap),y=pad+title+Math.floor(i/columns)*(ph+gap),{face,eyes,partial,primary,eyeDetail,maskDetail,extra}=panelParts(p);
       ctx.strokeStyle='#bbb';ctx.strokeRect(x,y,pw,ph);ctx.fillStyle='#111';ctx.font='bold 25px sans-serif';ctx.fillText('PERSON '+(i+1)+' / '+p.name,x+12,y+34,pw-24);
       const eyeH=eyeDetail?Math.min(280,Math.floor(ph*.23)):0,maskH=maskDetail?Math.min(340,Math.floor(ph*.25)):0,faceH=facesOnly?ph-64:Math.min(620,Math.floor((ph-76-eyeH-maskH)*.62));
-      const primaryPixels=await draw(primary,x+12,y+50,pw-24,faceH,'P'+(i+1)+(partial?' VISIBLE '+p.visibleParts.join('/')+' ONLY / ':primary?.slot==='eyes'?' EYE IDENTITY / ':' PRIMARY FACE / ')+p.name);
+      const primaryPixels=await draw(primary,x+12,y+50,pw-24,faceH,'P'+(i+1)+(partial?' VISIBLE '+p.visibleParts.join('/')+' ONLY / ':primary?.maskPortrait?' MASK / PRIMARY FACE + EYES / ':primary?.slot==='eyes'?' EYE IDENTITY / ':' PRIMARY FACE / ')+p.name);
       let ey=y+faceH+64;if(eyeDetail){await draw(eyeDetail,x+12,ey,pw-24,eyeH,'P'+(i+1)+' EYES / identity, not gaze');ey+=eyeH+12;}
       if(maskDetail){await draw(maskDetail,x+12,ey,pw-24,maskH,'P'+(i+1)+' MASK / '+(p.chosenMask||'design')+' / upper edge + print only');ey+=maskH+12;}
       const ec=Math.min(extra.some(ref=>ref.slot==='tattoo')?2:3,Math.max(1,extra.length)),er=Math.max(1,Math.ceil(extra.length/ec)),eh=Math.floor((y+ph-14-ey-12*(er-1))/er),ew=Math.floor((pw-24-12*(ec-1))/ec);
       for(let j=0;j<extra.length;j++)await draw(extra[j],x+12+(j%ec)*(ew+12),ey+Math.floor(j/ec)*(eh+12),ew,eh,'P'+(i+1)+' '+extra[j].purpose);
-      manifest.push({panel:'PERSON '+(i+1),name:p.name,faceReference:Boolean(face),primaryFaceSlot:face?.slot||null,eyeReference:Boolean(eyes),maskDetailReference:Boolean(maskDetail),visibleParts:p.visibleParts||null,faceUse:partial?'Face outside the frame; do not add it.':'Preserve the person’s facial geometry and landmarks from this primary face image. Reorient the same face in the scene; cloth is not facial anatomy.',eyeUse:eyes?'Use eye shape, spacing, iris color and brow identity; gaze follows scene.':'Use visible eyes from own face reference.',...(maskDetail?{maskUse:'Dedicated enlarged tile: garment construction and print design only, never a source of the person’s face, eyes or jaw shape.'}:{}),details:[...(maskDetail?[maskDetail]:[]),...extra].map(r=>r.purpose),primaryPixels:isFaceReference(primary||{})?primaryPixels:undefined});
+      manifest.push({panel:'PERSON '+(i+1),name:p.name,faceReference:Boolean(face),primaryFaceSlot:face?.slot||null,eyeReference:Boolean(eyes),maskDetailReference:Boolean(maskDetail),visibleParts:p.visibleParts||null,faceUse:primary?.maskPortrait?'Match the entire masked head including eyes, silhouette and plate.':partial?'Face outside the frame; do not add it.':'Preserve the person’s facial geometry and landmarks from this primary face image. Reorient the same face in the scene; cloth is not facial anatomy.',eyeUse:eyes?'Use eye shape, spacing, iris color and brow identity; gaze follows scene.':'Use visible eyes from own face reference.',...(maskDetail?{maskUse:'Dedicated enlarged tile: garment construction and print design only, never a source of the person’s face, eyes or jaw shape.'}:{}),details:[...(maskDetail?[maskDetail]:[]),...extra].map(r=>r.purpose),primaryPixels:isFaceReference(primary||{})?primaryPixels:undefined});
     }
     for(const [j,ref] of details.entries()){
       const i=people.findIndex(p=>p.id===ref.role),p=people[i],panel=manifest[i];
@@ -792,6 +794,16 @@
     for(const p of people){
       const mask=images.find(r=>r.role===p.id&&r.slot==='mask');
       if(!p.chosenMask||!mask)continue;
+      if(p.maskPortrait&&(!p.visibleParts||p.visibleParts.some(v=>v==='scene'||v==='face'))){
+        for(let i=images.length-1;i>=0;i--){
+          const r=images[i];
+          if(r.role===p.id&&r!==mask&&(isFaceReference(r)||r.slot==='eyes'||r.slot==='custom'&&/脸|眉眼|眼部|face|eyes?/i.test(r.purpose)))images.splice(i,1);
+        }
+        mask.maskPortrait=true;
+        mask.purpose='面具整头及眼睛';
+        record.note+='；'+p.name+' 用面具原照作整头参考，未混入旧脸图或眼部图';
+        continue;
+      }
       const ref=images.find(r=>r.role===p.id&&isFaceReference(r));
       if(!ref||faceCut(p)===100)continue;
       const eyes=images.find(r=>r.role===p.id&&r.slot==='eyes');
@@ -914,7 +926,7 @@
         const nativePeople=people.filter(p=>p.nativeAppearance);if(nativePeople.length)record.note+='；已读取 '+nativePeople.map(p=>p.name).join('、')+' 的原有人设外貌资料';
         const statedHeights=people.map(p=>({name:p.name,heightCm:heightFrom(p.appearance)||heightFrom(p.nativeAppearance)})).filter(p=>p.heightCm);if(statedHeights.length){record.heightData=statedHeights;record.note+='；沿用身高：'+statedHeights.map(p=>p.name+' '+p.heightCm+' cm').join('、');}
         const fittedMasks=maskFitTargets(people,images);if(fittedMasks.length){record.maskFitTargets=fittedMasks.map(p=>p.name);record.note+='；面罩贴合引导（仅佩戴时）：'+record.maskFitTargets.join('、');}
-        const routing=referenceRouting(people,images);if(routing.length){record.referenceRouting=routing;record.note+='；眉眼来源：'+routing.map(p=>p.name+'（'+({eyes:'眼部图',face:'脸部图',appearance:'外貌文字'}[p.eyes])+'）').join('、');}
+        const routing=referenceRouting(people,images);if(routing.length){record.referenceRouting=routing;record.note+='；眉眼来源：'+routing.map(p=>p.name+'（'+({mask:'面具原照',eyes:'眼部图',face:'脸部图',appearance:'外貌文字'}[p.eyes])+'）').join('、');}
         if(frame){record.frameView=frame.view;record.visibleSubjects=frame.subjects;record.promptPreview=redact(frame.scene,secrets);}
         const missingFaces=people.filter(p=>(!p.visibleParts||p.visibleParts.includes('scene')||p.visibleParts.includes('face'))&&!images.some(r=>r.role===p.id&&(isFaceReference(r)||r.slot==='eyes')));
         if(missingFaces.length)record.note+='；'+missingFaces.map(p=>p.name+' 未设置脸部参考图'+(p.appearance?'，面部按外貌描述补足':'，面部身份无法固定')).join('；');
@@ -926,7 +938,7 @@
         if(!activeFrame&&!images.length&&!descriptions.some(p=>p.appearance||p.nativeAppearance)&&!people.some(p=>p.proportions))throw Error('画面对应的人物尚无参考图或外貌描述。');
         prompt=prompt.replace(/\[RRP:(male|female|both|none)\]/gi,'').trim();
         prompt=reconcileMaskText(prompt,people,images);
-        const mapping=images.map((r,i)=>'Image '+(i+1)+': '+r.name+' — '+(isFaceReference(r)?'primary face identity':r.purpose)+'.').join('\n');
+        const mapping=images.map((r,i)=>'Image '+(i+1)+': '+r.name+' — '+(r.maskPortrait?'complete masked head, eye identity and mask geometry':isFaceReference(r)?'primary face identity':r.purpose)+'.').join('\n');
         let wireImages=images.map(r=>({image:r.image,filename:imageFilename(r)}));
         let referenceMapping=mapping;
         const boardMode=mode!=='separate'&&people.length>1&&images.length>1&&people.every(p=>images.some(r=>r.role===p.id));
@@ -935,7 +947,7 @@
           const board=await referenceBoard(people,images,facesOnly);
           wireImages=[{image:board.image,filename:'GPHONE-identity-reference-board.jpg'}];
           identities=board.manifest;
-          referenceMapping='Image 1 is the identity reference board. Use each named panel’s PRIMARY FACE tile as the source of that person’s likeness. The scene determines pose and crop. VISIBLE PARTS tiles guide only the requested parts. Other tiles guide only their labeled details. Render a single scene without drawing the reference board or its labels.';
+          referenceMapping='Image 1 is the identity reference board. Use each named panel’s PRIMARY FACE tile for that person’s likeness. A MASK / PRIMARY FACE tile is the complete masked head including eye identity. The scene determines pose and crop. VISIBLE PARTS tiles guide only the requested parts. Other tiles guide only their labeled details. Render a single scene without drawing the reference board or its labels.';
           record.transportMode='board';record.referenceAssetCount=images.length;record.boardPreview=board.preview;record.plannedImageCount=1;
           const dimensions=board.manifest.filter(panel=>panel.primaryPixels).map(panel=>panel.name+' '+panel.primaryPixels.width+'×'+panel.primaryPixels.height);
           if(dimensions.length)record.note+='；参考板脸图尺寸：'+dimensions.join('、');
@@ -1040,7 +1052,7 @@
   function placeEditor(m,i){
     return '<div style="padding-bottom:12px"><label>本款佩戴方式<select data-fit="'+i+'" style="background:#f5f5f5">'+
       Object.entries(fits).map(([k,label])=>'<option value="'+k+'" '+(maskFit(m)===k?'selected':'')+'>'+label+'</option>').join('')+
-      '</select></label><div style="display:flex;flex-wrap:wrap;gap:12px">'+maskPlaces.map(([label])=>
+      '</select></label><label data-portrait-row="'+i+'" style="margin-bottom:12px;display:'+(maskFit(m)==='shell'?'block':'none')+'"><input type="checkbox" data-portrait="'+i+'" '+(portraitChoice(m)?'checked':'')+'> 用面具原照作整头参考（含眼睛）<p>适合面具图里就是角色本人。开启后不再叠加脸图、眼部图。仅完整参考板和分图发送时生效。</p></label><div style="display:flex;flex-wrap:wrap;gap:12px">'+maskPlaces.map(([label])=>
       '<label><input type="checkbox" data-place="'+i+'" value="'+label+'" '+(m.scenes?.includes(label)?'checked':'')+'> '+label+'</label>').join('')+
       '</div><input data-terms="'+i+'" maxlength="120" style="background:#f5f5f5;margin-bottom:0" aria-label="自定义场景词" placeholder="补充地点，如安全屋，safehouse" value="'+escape(m.keywords||'')+'"></div>';
   }
@@ -1068,7 +1080,12 @@
           tip.textContent='已开启自动切换，保存人物后生效。';
         }
       }
-      cards.querySelectorAll('[data-fit]').forEach(el=>el.onchange=()=>{list[Number(el.dataset.fit)].fit=el.value;});
+      function updatePortrait(i){
+        cards.querySelector('[data-portrait-row="'+i+'"]').style.display=maskFit(list[i])==='shell'?'block':'none';
+        cards.querySelector('[data-portrait="'+i+'"]').checked=portraitChoice(list[i]);
+      }
+      cards.querySelectorAll('[data-portrait]').forEach(el=>el.onchange=()=>{list[Number(el.dataset.portrait)].usePortrait=el.checked;});
+      cards.querySelectorAll('[data-fit]').forEach(el=>el.onchange=()=>{list[Number(el.dataset.fit)].fit=el.value;updatePortrait(el.dataset.fit);});
       cards.querySelectorAll('[data-place]').forEach(el=>el.onchange=()=>{
         const m=list[Number(el.dataset.place)];
         m.scenes=maskPlaces.map(([label])=>label).filter(label=>label===el.value?el.checked:m.scenes?.includes(label));
@@ -1077,7 +1094,7 @@
       cards.querySelectorAll('[data-terms]').forEach(el=>el.oninput=()=>{
         list[Number(el.dataset.terms)].keywords=el.value;if(el.value.trim())enablePlaces();
       });
-      cards.querySelectorAll('input[aria-label="款名"]').forEach((el,i)=>el.oninput=()=>{list[i].name=el.value;cards.querySelector('[data-fit="'+i+'"]').value=maskFit(list[i]);});
+      cards.querySelectorAll('input[aria-label="款名"]').forEach((el,i)=>el.oninput=()=>{list[i].name=el.value;cards.querySelector('[data-fit="'+i+'"]').value=maskFit(list[i]);updatePortrait(i);});
       cards.querySelectorAll('[data-use]').forEach(b=>b.onclick=()=>{if(!busy){active=Number(b.dataset.use);draw();}});
       cards.querySelectorAll('[data-pin]').forEach(b=>b.onclick=async()=>{
         if(busy)return;
@@ -1110,7 +1127,7 @@
       if(masks.some(m=>!m.name)||new Set(masks.map(m=>m.name.toLowerCase())).size!==masks.length)throw Error('请给每款面具填写不同的名称。');
       const images={...p.images};delete images.mask;
       if(masks.length)images.mask=masks[0].image;
-      return {images,maskFaceCut:Number(cut.value),maskName:masks[0]?.name||'',firstMaskFit:masks[0]?.fit,maskScenes:masks[0]?.scenes||[],maskKeywords:masks[0]?.keywords||'',extraMasks:masks.slice(1),defaultMask:masks[active]?.name||'',autoMask:root.querySelector('#mask-auto').checked};
+      return {images,maskFaceCut:Number(cut.value),maskName:masks[0]?.name||'',firstMaskFit:masks[0]?.fit,firstMaskPortrait:masks[0]?.usePortrait,maskScenes:masks[0]?.scenes||[],maskKeywords:masks[0]?.keywords||'',extraMasks:masks.slice(1),defaultMask:masks[active]?.name||'',autoMask:root.querySelector('#mask-auto').checked};
     };
   }
   function renderLibrary(){
