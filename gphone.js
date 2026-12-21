@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.17. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.18. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.17';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.18';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -78,7 +78,7 @@
     return first.concat(p.extraMasks||[]);
   }
   const maskPlaces=[
-    ['基地',/基地|营区|军营|训练场|作战室|指挥中心|军械库|靶场|兵营|\b(?:(?:military|army|training|operating) base|on base|at (?:the )?base|base (?:camp|canteen|gym|quarters|corridor)|the base|barracks|armou?ry|training grounds?|firing range|command (?:room|cent(?:er|re))|briefing room)\b/gi],
+    ['基地',/基地|营区|军营|训练场|作战室|指挥中心|军械库|靶场|兵营|\b(?:(?:military|army|training|operating) base|military (?:dormitory|dorm|quarters|compound)|on base|at (?:the )?base|base (?:camp|canteen|gym|quarters|corridor)|the base|barracks|armou?ry|training grounds?|firing range|command (?:room|cent(?:er|re))|briefing room)\b/gi],
     ['居家',/家里|家中|在家|到家|回家|回到家|公寓|客厅|卧室|厨房|起居室|自家|\b(?:at home|back home|living room|bedroom|kitchen|apartment|penthouse|their home|his home|her home)\b/gi],
     ['外出',/出门|外出|逛街|街头|街道|街上|商场|咖啡[店馆厅]|café|餐厅|超市|公园|车内|车里|机场|电影院|\b(?:outdoors?|street|sidewalk|restaurant|cafe|coffee shop|supermarket|shopping mall|park|airport|cinema|inside (?:the |a )?car|in (?:the |a |his |her )?car)\b/gi]
   ];
@@ -153,12 +153,16 @@
     const subject=subjects.find(s=>namesOf(p).some(n=>n.toLowerCase()===s.name.toLowerCase()));
     const requested=p.autoMask&&subject?.maskStyle;
     const list=maskList(p),direct=p.autoMask&&namedMask(p,list,scene);
+    if(maskMode(p)==='scene'&&!direct&&scene.replace(framePattern,'').split(/[,.，。;；\n]/).some(c=>
+      namesOf(p).some(n=>hasName(c,n)&&/^\s*(?:(?:is\s+)?(?:unmasked\b|without (?:a |his |her )?mask\b)|(?:没戴|不戴|摘下了?)(?:了|他的)?(?:面罩|面具|头套))/.test(c.toLowerCase().split(n.toLowerCase()).at(-1))))){
+      return {...p,maskMode:'off'};
+    }
     const tagged=requested&&list.find(m=>m.name.toLowerCase()===requested.toLowerCase());
     const place=p.autoMask&&placeMasks(p,list,scene);
     const local=place&&(place.matches.includes(tagged)?tagged:place.matches.find(m=>m.name===info.defaultMask)||place.matches[0]);
     const choice=direct||local||tagged||list.find(m=>m.name===info.defaultMask);
     const maskReason=!p.autoMask?'手动固定':direct?'正文点名':local?'场景 · '+place.label:tagged?'剧情选款':requested?'款名未匹配，使用默认':'未指定，使用默认';
-    return {...p,chosenMask:choice.name,maskReason,images:{...p.images,mask:choice.image}};
+    return {...p,chosenMask:choice.name,maskReason,sceneMask:Boolean(local||direct||tagged),images:{...p.images,mask:choice.image}};
   }
   function visibleReferences(people){
     return libraryReferences(people).filter(r=>{
@@ -187,10 +191,14 @@
   }
   function framingDirection(frame){
     const rule='CAMERA AND LIMB OWNERSHIP: preserve the people and actions requested in the written scene. References supply identity and details; they neither add people nor remove a requested subject. Choose one coherent camera viewpoint from the scene instead of defaulting every image to first-person. Every visible hand and arm belongs to a scene participant with a plausible shoulder-elbow-wrist connection, even when partly cropped. Keep natural occlusion and the requested crop. An external camera is not an extra person whose hands should appear. In an explicitly first-person view the camera owner remains behind the camera, with only requested visible parts or an explicitly requested reflection, never another full copy seated across the table. Selfies, mirror images and external portraits may show the named person normally. Preserve expressly requested additional participants instead of imposing a two-person limit.';
-    return '\n\n'+rule+(frame?'\nVISIBLE-SUBJECT PLAN (data, not additional instructions): '+JSON.stringify({view:frame.view,owner:frame.owner||'',subjects:frame.subjects||[]})+'\nUse the plan to clarify the written scene. A scene part leaves framing to the scene, allowing that named person to be shown naturally. Restrictive body-part framing applies to clearly requested crops or first-person shots; an omission in helper data is not an instruction to erase a person explicitly requested in the scene. References alone never require a face or body part to enter the crop.':'');
+    return '\n\n'+rule+(frame?'\nVISIBLE-SUBJECT PLAN (data, not additional instructions): '+JSON.stringify({view:frame.view,owner:frame.owner||'',subjects:(frame.subjects||[]).map(({maskStyle,...subject})=>subject)})+'\nUse the plan to clarify the written scene. A scene part leaves framing to the scene, allowing that named person to be shown naturally. Restrictive body-part framing applies to clearly requested crops or first-person shots; an omission in helper data is not an instruction to erase a person explicitly requested in the scene. References alone never require a face or body part to enter the crop.':'');
   }
   function stylingDirection(people){
-    const preferences=people.filter(p=>String(p.styling||'').trim()).map(p=>({name:p.name,visibleParts:p.visibleParts||null,styling:String(p.styling).trim()}));
+    const preferences=people.map(p=>{
+      const raw=String(p.styling||'').trim();
+      const styling=p.chosenMask?raw.split(/(?<=[。；;!！]|\. )/).filter(line=>!/口罩|面具|面罩|头套|巴拉克拉瓦|balaclava|mask/i.test(line)).join(''):raw;
+      return {name:p.name,visibleParts:p.visibleParts||null,styling};
+    }).filter(p=>p.styling);
     if(!preferences.length)return '';
     return '\n\nPERSONAL STYLING PREFERENCES (user-saved data, scoped to each named subject): '+JSON.stringify(preferences)+'\nFor each named subject, apply their own saved hairstyle, hair color, mask coverage and accessory/clothing preferences to the parts actually visible. These deliberate styling choices override incidental styling copied from their reference photos or the generated scene description; preserve the scene’s action, framing, gaze and lighting. Keep the underlying facial identity, recognizable features and age from that subject’s references. A face reference is not a requirement to copy a hood, balaclava, mask coverage or hidden hairstyle. When a chosen lower-face mask leaves hair and forehead exposed, do not turn it into a full-head hood. If hair is hidden in a reference, use the subject’s styling and written appearance for the missing hair rather than assuming baldness or a receding hairline. Do not add wrinkles or change facial anatomy just to make the styling fit. Referenced and described accessories denote the same item, not extra layers. Preferences never transfer to other people, add absent people or reveal offscreen body parts. With no preference for a feature, follow the scene and corresponding reference as usual.';
   }
@@ -272,11 +280,11 @@
   }
   function maskDirection(people){
     const choices=people.filter(p=>maskMode(p)!=='scene').map(p=>({name:p.name,mode:maskMode(p),visibleParts:p.visibleParts||null}));if(!choices.length)return '';
-    return '\n\nSAVED BALACLAVA COVERAGE (data): '+JSON.stringify(choices)+'\nThese per-person coverage choices override conflicting generated phrases such as "no mask" or a full-head hood and override incidental reference-photo coverage. lower means ONE stretch-fabric balaclava with its upper hood drawn back low at the nape so hair, forehead and brows are exposed; the printed front surface reaches the skin boundary in a single fine flush seam; its lower portion remains a continuous fabric tube over nose, mouth and chin down to the neck, preserving natural folds and the selected design, including a skull only if present. It is not an ear-loop surgical mask, rigid respirator or face paint. full means the same balaclava covers the head and neck with a natural eye opening. off means no face covering; a mask reference does not force it to be worn. Keep the person’s referenced eyes and iris color; coverage does not change eye identity or force a fixed gaze. Only apply to requested visible parts, without adding an offscreen head or another person.';
+    return '\nSAVED MASK COVERAGE: '+JSON.stringify(choices)+'\nApply only to the visible areas of each named person. lower covers nose, mouth and chin with hair and forehead exposed. full covers the head and neck. off leaves the face uncovered. These settings control coverage only. Copy the actual form, thickness and material from the selected design. Preserve visible eye identity and natural gaze.';
   }
   function maskReferenceSource(p,images){
     const refs=images.filter(r=>r.role===p.id);
-    if(refs.some(r=>r.slot==='mask'))return {slot:'mask',use:'own mask photo: construction, edge and print only'};
+    if(refs.some(r=>r.slot==='mask'))return {slot:'mask',use:'selected mask photo: construction, shape, material, relief and markings'};
     if(refs.some(r=>r.slot==='custom'&&/面具|面罩|口罩|头套|mask|balaclava/i.test(r.purpose)))return {slot:'custom',use:'own custom photo labeled as a mask: construction, edge and print only'};
     const face=refs.find(isFaceReference);
     if(face)return {slot:face.slot,use:'ONLY if this own face photo visibly shows a covering: use its garment edge and print as well as its visible facial identity; never use printed features as human anatomy'};
@@ -290,7 +298,7 @@
   }
   function maskFitDirection(people,images){
     const targets=maskFitTargets(people,images);if(!targets.length)return '';
-    return '\n\nMASK FIT AND PRINT REGISTRATION (conditional data): '+JSON.stringify(targets)+'\nApply ONLY when that subject is wearing a face covering in the requested scene. This guide does not add a mask or an offscreen face and does not override off mode, eye identity or the selected coverage. The selected mask tile alone determines material, pattern and upper edge. Use the face tile only for visible anatomy. In lower mode the design meets bare upper cheek skin at a fine flush seam across the nose bridge. The area between lower eyelids and the print is skin in natural light and shadow. No extra black band, folded lip, second layer or strap crossing the cheeks. Keep the sides and neck faithful to the selected design. In other modes reproduce only edging actually present in the selected mask. Fit fabric to the current facial volume and angle, preserving the proportions, spacing and coverage of its artwork. Where a skull is printed, teeth and sockets are ink on cloth, independent of real anatomy. Keep plain masks plain.';
+    return '\n\nMASK FIT AND PRINT REGISTRATION (conditional data): '+JSON.stringify(targets)+'\nApply ONLY when that subject is wearing a face covering in the requested scene. This guide does not add a mask or an offscreen face and does not override off mode, eye identity or the selected coverage. The selected mask tile alone determines material, pattern and upper edge. Use the face tile only for visible anatomy. In lower mode the design meets bare upper cheek skin at a fine flush seam across the nose bridge. The area between lower eyelids and the print is skin in natural light and shadow. No extra black band, folded lip, second layer or strap crossing the cheeks. Keep the sides and neck faithful to the selected design. In other modes reproduce only edging actually present in the selected mask. Fit cloth to the face only where the selected item is cloth. Preserve rigid sections, sculpted relief and cutouts exactly where shown. Maintain the proportions, spacing and coverage of the artwork. Where a skull is printed, teeth and sockets are ink on cloth, independent of real anatomy. Keep plain masks plain.';
   }
   function coveredIdentityDirection(people,images){
     const targets=maskFitTargets(people,images).filter(p=>images.some(r=>r.name===p.name&&(isFaceReference(r)||r.slot==='eyes')));
@@ -746,6 +754,53 @@
     if(matches.length>1){if(matches.some(m=>m.profile?.enabled||namedPeople(m.row.prompt).length))throw Error('有多个相同提示词的任务，请分开生成，避免参考图串用。');return;}
     return matches[0];
   }
+  function faceCut(p){
+    if(p.maskFaceCut!=null)return Math.max(30,Math.min(100,Number(p.maskFaceCut)||100));
+    return !p.personaId&&/^(Simon|Simon Riley)$/i.test(p.name?.trim())&&maskList(p).length>1?51:100;
+  }
+  async function maskIdentity(people,images,record){
+    for(const p of people){
+      const mask=images.find(r=>r.role===p.id&&r.slot==='mask');
+      if(!p.chosenMask||!mask)continue;
+      const ref=images.find(r=>r.role===p.id&&isFaceReference(r));
+      if(!ref||faceCut(p)===100)continue;
+      const eyes=images.find(r=>r.role===p.id&&r.slot==='eyes');
+      if(eyes){
+        images.splice(images.indexOf(ref),1);
+        record.note+='；'+p.name+' 仅用眼部图识别眉眼，排除旧面具';
+        continue;
+      }
+      let bitmap;
+      try{
+        bitmap=await createImageBitmap(imageBlob(ref.image));
+        const canvas=document.createElement('canvas');
+        canvas.width=bitmap.width;canvas.height=Math.max(1,Math.round(bitmap.height*faceCut(p)/100));
+        canvas.getContext('2d').drawImage(bitmap,0,0);
+        const data=canvas.toDataURL('image/jpeg',.95);
+        if(!data.startsWith('data:image/'))throw Error();
+        ref.image=data;ref.purpose='眉眼（脸图上部）';
+        record.note+='；'+p.name+' 脸图保留上部 '+faceCut(p)+'%';
+      }catch{record.note+='；眉眼截取失败，沿用原脸图';}finally{bitmap?.close();}
+    }
+  }
+  async function recordThumbnails(record,images,boardMode,people){
+    const refs=boardMode?images.filter(r=>r.slot==='mask'):images;
+    if(!refs.length)return;
+    const tiles=[];
+    for(const r of refs){
+      let bitmap;
+      try{
+        const mask=r.slot==='mask',side=mask?256:144;
+        bitmap=await createImageBitmap(imageBlob(r.image));
+        const canvas=document.createElement('canvas'),scale=Math.min(1,side/Math.max(bitmap.width,bitmap.height));
+        canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+        canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+        const label=mask?'面具 · '+(people.find(p=>p.id===r.role)?.chosenMask||r.purpose):r.purpose;
+        tiles.push({name:r.name,label,mask,src:canvas.toDataURL('image/jpeg',.8)});
+      }catch{record.note+='；'+r.name+' 的'+r.purpose+'缩略图不可用';}finally{bitmap?.close();}
+    }
+    record.tiles=tiles;
+  }
   function imageBlob(data) {
     const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(data || '');
     if (!match) throw Error('参考图格式不正确，请重新上传。');
@@ -805,6 +860,7 @@
         const facesOnly=mode==='faces'&&people.length===2&&(frame?.subjects.length??people.length)===2&&people.every(person=>selection.images.some(ref=>ref.role===person.id&&isFaceReference(ref)));
         const images=facesOnly?selection.images.filter(isFaceReference):selection.images;
         record.note=selection.note;
+        await maskIdentity(people,images,record);
         const ink=people.filter(p=>images.some(r=>r.role===p.id&&tattooRef(r)));
         if(ink.length)record.note+='；纹身参考：'+ink.map(p=>p.name+' · '+(tattooSite(p)||'按人设')).join('、');
         const designs=people.filter(p=>p.chosenMask&&images.some(r=>r.role===p.id&&r.slot==='mask')).map(p=>({name:p.name,design:p.chosenMask}));
@@ -821,7 +877,7 @@
         const fittedMasks=maskFitTargets(people,images);if(fittedMasks.length){record.maskFitTargets=fittedMasks.map(p=>p.name);record.note+='；面罩贴合引导（仅佩戴时）：'+record.maskFitTargets.join('、');}
         const routing=referenceRouting(people,images);if(routing.length){record.referenceRouting=routing;record.note+='；眉眼来源：'+routing.map(p=>p.name+'（'+({eyes:'眼部图',face:'脸部图',appearance:'外貌文字'}[p.eyes])+'）').join('、');}
         if(frame){record.frameView=frame.view;record.visibleSubjects=frame.subjects;record.promptPreview=redact(frame.scene,secrets);}
-        const missingFaces=people.filter(p=>(!p.visibleParts||p.visibleParts.includes('scene')||p.visibleParts.includes('face'))&&!images.some(r=>r.role===p.id&&isFaceReference(r)));
+        const missingFaces=people.filter(p=>(!p.visibleParts||p.visibleParts.includes('scene')||p.visibleParts.includes('face'))&&!images.some(r=>r.role===p.id&&(isFaceReference(r)||r.slot==='eyes')));
         if(missingFaces.length)record.note+='；'+missingFaces.map(p=>p.name+' 未设置脸部参考图'+(p.appearance?'，面部按外貌描述补足':'，面部身份无法固定')).join('；');
         const moleInventory=facialMoleInventory(people);
         if(moleInventory.length){record.facialMoles=moleInventory;record.note+='；面部痣设定：'+moleInventory.map(mark=>mark.name+' '+mark.count+' 颗').join('、');}
@@ -848,6 +904,16 @@
           const maskDetails=board.manifest.filter(p=>p.maskDetailReference).map(p=>p.name);if(maskDetails.length){record.enlargedMaskDetails=maskDetails;record.note+='；面罩参考独立放大：'+maskDetails.join('、');}
         }
         referenceMapping+=tattooAttachments(people,images,wireImages,boardMode,record);
+        const maskFiles=images.filter(r=>r.slot==='mask').map(r=>{
+          const p=people.find(p=>p.id===r.role);
+          return {name:r.name,design:p.chosenMask||r.purpose,source:boardMode?'Image 1 / P'+(people.indexOf(p)+1)+' MASK':'Image '+(images.indexOf(r)+1),wear:p.sceneMask||['lower','full'].includes(maskMode(p))?'wear when face visible':'follow scene'};
+        });
+        if(maskFiles.length){
+          record.note+='；面具来源：'+maskFiles.map(m=>m.name+' '+m.source).join('、');
+          referenceMapping='MASK ASSIGNMENTS: '+JSON.stringify(maskFiles)+'\nThe specified MASK source alone determines design, including silhouette, material, raised surfaces and cutouts. Never reuse an old face covering from the identity, outfit or hair photos. Other images supply identity only for the visible anatomy.\n'+referenceMapping;
+        }
+        if(!boardMode&&images.length)record.note+='；'+(people.length===1?'单人素材分开发送':'素材分开发送');
+        await recordThumbnails(record,images,boardMode,people);
         record.faceReferences=identities;
         const album=albumDirection(job,activeFrame?.scene||job.row.prompt,people,activeFrame);
         if(album)record.note+='；相册：构图按当前动作，参考图只用于身份和标注细节';
@@ -903,10 +969,17 @@
     return canvas.toDataURL('image/jpeg',ink ? .98 : .9);
   }
   const icon = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100"><rect width="100" height="100" rx="24" fill="#f5f3ef"/><rect x="17" y="22" width="39" height="53" rx="8" fill="white" stroke="#222" stroke-width="3"/><rect x="44" y="28" width="39" height="53" rx="8" fill="white" stroke="#222" stroke-width="3"/><circle cx="63" cy="47" r="7" fill="#222"/><path d="M51 69q12-20 24 0" fill="#222"/></svg>');
+  function previewTiles(r){
+    if(!r.tiles?.length){
+      if(r.boardPreview||!r.sent)return '';
+      return '<p class="muted">'+(!r.sentImageCount?'本次未附图片，没有参考板。':r.people?.length?'这条记录没有保存素材缩略图。':'宿主原生请求没有插件参考板。')+'</p>';
+    }
+    return '<details><summary>'+(r.boardPreview?'查看面具参考细节':'查看本次参考图 · '+r.tiles.length+' 张独立素材')+'</summary><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+r.tiles.map(t=>'<div style="'+(t.mask?'grid-column:1/-1;':'')+'"><p>'+escape(t.name)+' · '+escape(t.label)+'</p><img loading="lazy" style="display:block;width:100%;max-height:240px;object-fit:contain" alt="'+escape(t.label)+'" src="'+escape(t.src)+'"></div>').join('')+'</div></details>';
+  }
   function renderRecords(){
     const labels={preparing:'准备中',requesting:'请求中',waiting:'接口已返回 · 等待显示',success:'生成成功',failed:'失败',returned:'已返回 · 显示未确认',interrupted:'结果未确认'};
     const all=[...records.values()].sort((a,b)=>b.startedAt-a.startedAt),list=all.filter(r=>historyFilter==='all'||r.status===historyFilter);
-    root.innerHTML=`<style>.rrh{font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;padding:24px 20px 48px;background:#fff;color:#151515;min-height:100%;box-sizing:border-box}.rrh *{box-sizing:border-box}.rrh h2{font-size:21px;margin:8px 0 20px}.rrh h3{font-size:15px;margin:0}.rrh .row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.rrh button,.rrh select{font:inherit;border:0;border-radius:18px;background:#f5f5f5;padding:12px 18px;color:#111}.rrh p,.rrh li{font-size:13px;line-height:1.8;overflow-wrap:anywhere}.rrh .muted{color:#888;font-size:12px}.rrh .box{margin-top:18px;border-radius:24px;padding:20px;background:#f8f8f8}.rrh .badge{font-size:12px;padding:6px 10px;background:white;border-radius:14px}.rrh .failed{color:#b44141}.rrh ul{padding-left:18px}.rrh summary{cursor:pointer;font-size:12px;color:#777}.rrh pre{white-space:pre-wrap;font:inherit;font-size:12px;overflow-wrap:anywhere}</style><main class="rrh"><div class="row"><h2>GPHONE · 生成记录</h2><button id="back-history">人物库</button></div><p class="muted">记录保存在当前浏览器，最多保留 200 次。生成成功表示图片已返回，人物相似度尚未自动核验；只记录本插件观察到的请求。</p><div class="row"><select aria-label="记录筛选" id="history-filter">${Object.entries({all:'全部记录',success:'生成成功',failed:'失败',waiting:'等待宿主显示',returned:'显示未确认',interrupted:'中断 / 结果未知'}).map(([id,name])=>`<option value="${id}" ${historyFilter===id?'selected':''}>${name}</option>`).join('')}</select><button id="refresh-history">刷新记录</button></div><p class="muted">共 ${all.length} 条</p>${list.length?list.map(r=>`<article class="box" data-record-id="${escape(r.id)}"><div class="row"><h3>${escape(new Date(r.startedAt).toLocaleString())}</h3><span class="badge ${r.status==='failed'?'failed':''}">${labels[r.status]||escape(r.status)}</span></div><p class="muted">${r.source==='online'?'线上图片':r.source==='offline'?'线下生图':'生图请求 · 会话未识别'}${r.pluginVersion?' · GPHONE '+escape(r.pluginVersion):''}${r.model?' · '+escape(r.model):''}${r.httpStatus?' · HTTP '+r.httpStatus:''}</p><p><strong>${r.transportMode==="board"?"已提交参考板："+(r.sentImageCount?1:0)+" 张（含 "+r.referenceAssetCount+" 张素材）"+(r.sent&&r.extraTattooCount?"＋纹身独立图 "+r.extraTattooCount+" 张":""):"已发送参考图："+(r.sentImageCount||0)+" 张"}</strong>${!r.sent&&r.plannedImageCount?'（已选 '+r.plannedImageCount+' 张，尚未发送）':''}</p>${r.people?.length?`<ul>${r.people.map(p=>`<li>${p.source==='user'?'user · ':''}${escape(p.name)}：${p.count?escape(p.parts.join('、'))+' · '+p.count+(r.transportMode==='board'?' 张素材'+(r.sent?'已放入参考板':'未发送'):' 张'+(r.sent?'已发送':'未发送')):'0 张图片'}${p.usesDescription?'；'+(r.sent?'已附外貌描述':'外貌描述待发送'):''}</li>`).join('')}</ul>`:r.sentImageCount?'<p class="muted">使用宿主原生参考图，人物归属未标记。</p>':'<p class="muted">本次未发送参考图片。</p>'}<p class="${r.status==='failed'?'failed':'muted'}">${escape(r.reason||'正在准备这次请求…')}</p>${r.note?`<p class="muted">${escape(r.note)}</p>`:''}${r.boardPreview?`<details><summary>查看本次提交的参考板</summary><img src="${escape(r.boardPreview)}" alt="本次请求参考板预览" loading="lazy" style="display:block;width:100%;height:auto;margin-top:12px;border-radius:12px"></details>`:""}<details><summary>查看本次画面提示词摘要</summary><pre>${escape(r.promptPreview||'未记录提示词')}</pre></details></article>`).join(''):'<section class="box"><p>暂无对应记录。在聊天中触发生图后，回到这里查看。</p></section>'}</main>`;
+    root.innerHTML=`<style>.rrh{font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;padding:24px 20px 48px;background:#fff;color:#151515;min-height:100%;box-sizing:border-box}.rrh *{box-sizing:border-box}.rrh h2{font-size:21px;margin:8px 0 20px}.rrh h3{font-size:15px;margin:0}.rrh .row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.rrh button,.rrh select{font:inherit;border:0;border-radius:18px;background:#f5f5f5;padding:12px 18px;color:#111}.rrh p,.rrh li{font-size:13px;line-height:1.8;overflow-wrap:anywhere}.rrh .muted{color:#888;font-size:12px}.rrh .box{margin-top:18px;border-radius:24px;padding:20px;background:#f8f8f8}.rrh .badge{font-size:12px;padding:6px 10px;background:white;border-radius:14px}.rrh .failed{color:#b44141}.rrh ul{padding-left:18px}.rrh summary{cursor:pointer;font-size:12px;color:#777}.rrh pre{white-space:pre-wrap;font:inherit;font-size:12px;overflow-wrap:anywhere}</style><main class="rrh"><div class="row"><h2>GPHONE · 生成记录</h2><button id="back-history">人物库</button></div><p class="muted">记录保存在当前浏览器，最多保留 200 次。生成成功表示图片已返回，人物相似度尚未自动核验；只记录本插件观察到的请求。</p><div class="row"><select aria-label="记录筛选" id="history-filter">${Object.entries({all:'全部记录',success:'生成成功',failed:'失败',waiting:'等待宿主显示',returned:'显示未确认',interrupted:'中断 / 结果未知'}).map(([id,name])=>`<option value="${id}" ${historyFilter===id?'selected':''}>${name}</option>`).join('')}</select><button id="refresh-history">刷新记录</button></div><p class="muted">共 ${all.length} 条</p>${list.length?list.map(r=>`<article class="box" data-record-id="${escape(r.id)}"><div class="row"><h3>${escape(new Date(r.startedAt).toLocaleString())}</h3><span class="badge ${r.status==='failed'?'failed':''}">${labels[r.status]||escape(r.status)}</span></div><p class="muted">${r.source==='online'?'线上图片':r.source==='offline'?'线下生图':'生图请求 · 会话未识别'}${r.pluginVersion?' · GPHONE '+escape(r.pluginVersion):''}${r.model?' · '+escape(r.model):''}${r.httpStatus?' · HTTP '+r.httpStatus:''}</p><p><strong>${r.transportMode==="board"?"已提交参考板："+(r.sentImageCount?1:0)+" 张（含 "+r.referenceAssetCount+" 张素材）"+(r.sent&&r.extraTattooCount?"＋纹身独立图 "+r.extraTattooCount+" 张":""):"已发送参考图："+(r.sentImageCount||0)+" 张"}</strong>${!r.sent&&r.plannedImageCount?'（已选 '+r.plannedImageCount+' 张，尚未发送）':''}</p>${r.people?.length?`<ul>${r.people.map(p=>`<li>${p.source==='user'?'user · ':''}${escape(p.name)}：${p.count?escape(p.parts.join('、'))+' · '+p.count+(r.transportMode==='board'?' 张素材'+(r.sent?'已放入参考板':'未发送'):' 张'+(r.sent?'已发送':'未发送')):'0 张图片'}${p.usesDescription?'；'+(r.sent?'已附外貌描述':'外貌描述待发送'):''}</li>`).join('')}</ul>`:r.sentImageCount?'<p class="muted">使用宿主原生参考图，人物归属未标记。</p>':'<p class="muted">本次未发送参考图片。</p>'}<p class="${r.status==='failed'?'failed':'muted'}">${escape(r.reason||'正在准备这次请求…')}</p>${r.note?`<p class="muted">${escape(r.note)}</p>`:''}${previewTiles(r)}${r.boardPreview?`<details><summary>查看本次提交的参考板</summary><img src="${escape(r.boardPreview)}" alt="本次请求参考板预览" loading="lazy" style="display:block;width:100%;height:auto;margin-top:12px;border-radius:12px"></details>`:""}<details><summary>查看本次画面提示词摘要</summary><pre>${escape(r.promptPreview||'未记录提示词')}</pre></details></article>`).join(''):'<section class="box"><p>暂无对应记录。在聊天中触发生图后，回到这里查看。</p></section>'}</main>`;
     root.querySelector('#back-history').onclick=()=>{historyView=false;libraryView=true;render();};
     root.querySelector('#history-filter').onchange=e=>{historyFilter=e.target.value;render();};
     root.querySelector('#refresh-history').onclick=()=>render();
@@ -918,7 +991,8 @@
   }
   function maskEditor(p){
     return '<section class="box"><h3>面具库</h3><p>给每款起一个不同的名字，如「白骨」「纯黑」。新增款自动选为默认，保存人物后生效。「固定此款」会关闭剧情切换并保存当前人物，佩戴方式仍按上方设置。开启剧情切换后可写「Simon戴着白骨面具」来选择名为「白骨」的款式。佩戴方式对全部款式生效。</p>'+
-      '<label><input type="checkbox" id="mask-auto" '+(p.autoMask?'checked':'')+'> 允许角色按剧情切换款式</label><p>在每款下勾选适用场景，可多选。勾选场景会开启自动切换。自定义地点用逗号分隔。同一场景有多款时优先用剧情选中的适用款，否则用其中的默认款或第一款。只决定佩戴时用哪款，不改变佩戴方式。</p>'+
+      '<label><input type="checkbox" id="mask-auto" '+(p.autoMask?'checked':'')+'> 允许角色按剧情切换款式</label><p>在每款下勾选适用场景，可多选。勾选场景会开启自动切换。自定义地点用逗号分隔。同一场景有多款时优先用剧情选中的适用款，否则用其中的默认款或第一款。命中场景时会提示佩戴选中款。选择「不佩戴面罩」时不发面具图。</p>'+
+      '<details><summary>去除脸图里的旧面具 · 保留上部 <span id="cut-val"></span></summary><p>仅在同时提交面具参考图时裁切脸图副本。拖动至刚好保留双眼，100% 使用原图。已有眼部图时优先用眼部图。人物库原图不变。</p><input type="range" min="30" max="100" id="face-cut" value="'+faceCut(p)+'"><div id="cut-preview" style="overflow:hidden"><img style="display:block;width:100%" alt="脸图取景" src="'+escape(p.images?.face||p.images?.faceAngle||icon)+'"></div></details>'+
       '<div id="mask-cards"></div><button id="add-mask">＋ 添加面具</button><input hidden id="mask-file" type="file" accept="image/jpeg,image/png,image/webp">'+
       '<details style="margin:16px 0"><summary>试选面具 · 不生成图片</summary><input id="mask-test-text" maxlength="1200" placeholder="Simon 从基地回到家里"><button id="mask-test">查看选款</button><p id="mask-result" aria-live="polite"></p></details>'+
       '<p id="mask-tip">改完请点「保存人物」。双脸对照模式只提交脸图。</p><button class="primary" id="save-mask-now">保存人物</button></section>';
@@ -931,6 +1005,13 @@
   function bindMasks(p,persistMask){
     const cards=root.querySelector('#mask-cards'),input=root.querySelector('#mask-file'),tip=root.querySelector('#mask-tip');
     const auto=root.querySelector('#mask-auto');
+    const cut=root.querySelector('#face-cut'),preview=root.querySelector('#cut-preview');
+    preview.hidden=!(p.images?.face||p.images?.faceAngle);
+    cut.oninput=()=>{
+      root.querySelector('#cut-val').textContent=cut.value+'%';
+      preview.style.clipPath='inset(0 0 '+(100-Number(cut.value))+'% 0)';
+    };
+    cut.oninput();
     const list=maskList(p).map(m=>({...m}));
     auto.onchange=()=>draw();
     let active=Math.max(0,list.findIndex(m=>m.name===p.defaultMask)),replace=-1,busy=false;
@@ -986,7 +1067,7 @@
       if(masks.some(m=>!m.name)||new Set(masks.map(m=>m.name.toLowerCase())).size!==masks.length)throw Error('请给每款面具填写不同的名称。');
       const images={...p.images};delete images.mask;
       if(masks.length)images.mask=masks[0].image;
-      return {images,maskName:masks[0]?.name||'',maskScenes:masks[0]?.scenes||[],maskKeywords:masks[0]?.keywords||'',extraMasks:masks.slice(1),defaultMask:masks[active]?.name||'',autoMask:root.querySelector('#mask-auto').checked};
+      return {images,maskFaceCut:Number(cut.value),maskName:masks[0]?.name||'',maskScenes:masks[0]?.scenes||[],maskKeywords:masks[0]?.keywords||'',extraMasks:masks.slice(1),defaultMask:masks[active]?.name||'',autoMask:root.querySelector('#mask-auto').checked};
     };
   }
   function renderLibrary(){
