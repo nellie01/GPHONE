@@ -1,9 +1,9 @@
 {
-  "hash": "a176ac45ed9d0db819beb05b8ebde2dd1cde443d2d3fceada2367932a7fb7682",
-  "version": "0.6.14",
+  "hash": "88c525320e6bece0a9b169d14e686a0cb12fb91f3b17178497dca6bfe6395bfb",
+  "version": "0.6.17",
   "id": "roche-reference-pair",
   "name": "GPHONE",
-  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/9950a9b594b57f337c7e38655c4d6259d32ede50/gphone.js",
+  "entry": "https://raw.githubusercontent.com/nellie01/GPHONE/6e8e83585e3ea14ea0df06cceaf4e0dc9dd85510/gphone.js",
   "permissions": [
     "ui",
     "storage",
