@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.25. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.26. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.25';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.26';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -408,7 +408,7 @@
   }
   function maskFitDirection(people,images){
     const targets=maskFitTargets(people.filter(p=>!fullDesign(p.chosenFit)),images);if(!targets.length)return '';
-    return '\n\nMASK FIT AND PRINT REGISTRATION (conditional data): '+JSON.stringify(targets)+'\nApply ONLY when that subject is wearing a face covering in the requested scene. This guide does not add a mask or an offscreen face and does not override off mode, eye identity or the selected coverage. The selected mask tile alone determines material, pattern and upper edge. Use the face tile only for visible anatomy. In lower mode the design meets bare upper cheek skin at a fine flush seam across the nose bridge. The area between lower eyelids and the print is skin in natural light and shadow. No extra black band, folded lip, second layer or strap crossing the cheeks. Keep the sides and neck faithful to the selected design. In other modes reproduce only edging actually present in the selected mask. Fit cloth to the face only where the selected item is cloth. Preserve rigid sections, sculpted relief and cutouts exactly where shown. Maintain the proportions, spacing and coverage of the artwork. Where a skull is printed, teeth and sockets are ink on cloth, independent of real anatomy. Keep plain masks plain.';
+    return '\n\nMASK FIT AND PRINT REGISTRATION (conditional data): '+JSON.stringify(targets)+'\nApply ONLY when that subject is wearing a face covering in the requested scene. This guide does not add a mask or an offscreen face and does not override off mode, eye identity or the selected coverage. The selected mask tile alone determines material, pattern and upper edge. Use the face tile only for visible anatomy. In lower mode the design meets bare upper cheek skin at a fine flush seam across the nose bridge. The area between lower eyelids and the print is skin in natural light and shadow. No extra black band, folded lip, second layer or strap crossing the cheeks. Keep the sides and neck faithful to the selected design. In other modes reproduce only edging actually present in the selected mask. Fit cloth to the face only where the selected item is cloth. Preserve rigid sections, sculpted relief and cutouts exactly where shown. Maintain the proportions, spacing and coverage of the artwork. Treat any printed markings as flat ink on the fabric. Keep plain masks plain.';
   }
   function coveredIdentityDirection(people,images){
     const targets=maskFitTargets(people.filter(p=>!images.some(r=>r.role===p.id&&r.maskPortrait)),images).filter(p=>images.some(r=>r.name===p.name&&(isFaceReference(r)||r.slot==='eyes')));
@@ -890,7 +890,7 @@
         const ratio=b.width/b.height;
         if(ratio<.72||ratio>1.18||(ref===eye&&!same&&Math.abs(ratio-.89)>.04))continue;
         const isEye=ref===eye;
-        const x=isEye?Math.floor(b.width*.27):0,y=Math.floor(b.height*(isEye ? .31 : .49));
+        const x=isEye?Math.floor(b.width*.27):0,y=Math.floor(b.height*(isEye ? .31 : .46));
         const c=document.createElement('canvas');
         c.width=b.width-x;c.height=isEye?Math.ceil(.18*b.height):b.height-y;
         c.getContext('2d').drawImage(b,-x,-y);
@@ -1081,7 +1081,11 @@
         const album=albumDirection(job,activeFrame?.scene||job.row.prompt,people,activeFrame);
         if(album)record.note+='；相册：构图按当前动作，参考图只用于身份和标注细节';
         const coverageGuide=people.filter(p=>p.sceneCoverage&&images.some(r=>r.role===p.id&&r.slot==='mask')).map(p=>p.name+(p.chosenFit==='lower'?' wears the original print over nose, mouth and chin only. Show the forehead and own hair, with the hood pushed back to the nape. Preserve the narrow edge without a rolled band.':' wears the original balaclava over the entire head with hair tucked inside and soft folds at the nape.')+'\n').join('');
-        const headGuide=coverageGuide+shellGuide(people,images,boardMode)+fabricGuide(people,images,boardMode);
+        const printGuide=images.filter(r=>r.slot==='mask'&&r.purpose==='面罩下半部印花').map(r=>{
+          const source=boardMode?'Image 1 / P'+(people.findIndex(p=>p.id===r.role)+1)+' MASK':'Image '+(images.indexOf(r)+1);
+          return r.name+' — transfer the lower fabric print from '+source+' as one continuous pattern. Trace its fine curved stitched edge and worn ivory outline, the tall dark nose mark reaching the seam, slender open cheek contours, and two shallow rows of rounded teeth with the photographed spacing and pale chin below. Preserve negative space. Only foreshorten with the cloth; do not fill the cheeks with solid dark patches, add teeth or borrow skull artwork from tattoo, glove or clothing references.\n';
+        }).join('');
+        const headGuide=coverageGuide+printGuide+shellGuide(people,images,boardMode)+fabricGuide(people,images,boardMode);
         // Replace the short album caption only for a single identified wearer with an attached master.
         const inkSource=record.tattooSources?.[0];
         let inkAdjustedPrompt=prompt;
