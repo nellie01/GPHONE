@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.24. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.25. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.24';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.25';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -263,7 +263,10 @@
   }
   function stylingDirection(people){
     const preferences=people.map(p=>{
-      const raw=String(p.styling||'').trim();
+      let raw=String(p.styling||'').trim();
+      if(isSimon(p)&&p.images?.hair&&[MASK_HAIR_STYLE,OLD_MASK_HAIR_STYLE,PREVIOUS_MASK_HAIR_STYLE].includes(raw)){
+        raw=raw.replace('浅棕偏金的短发，顶部蓬松有层次，有自然微弯和清楚的发束纹理，少量碎发随动作自然落在额前，鬓角利落。','');
+      }
       if(fullDesign(p.chosenFit)||p.sceneCoverage&&p.chosenFit==='full')return {name:p.name,visibleParts:p.visibleParts||null,styling:raw.split(/[。；;!！\n]|\. /).filter(v=>!/发型|头发|短发|发色|露发|面罩|面具|巴拉克拉瓦|头套|hair|mask|balaclava/i.test(v)).join('。')};
       const styling=p.chosenMask?raw.split(/(?<=[。；;!！]|\. )/).filter(line=>!/口罩|面具|面罩|头套|巴拉克拉瓦|balaclava|mask/i.test(line)).join(''):raw;
       return {name:p.name,visibleParts:p.visibleParts||null,styling};
@@ -380,7 +383,10 @@
   }
   function hairVariationDirection(people,images){
     if(!images.some(r=>r.slot==='hair'||r.slot==='custom'&&/发型|发色|hair/i.test(r.purpose)))return '';
-    return '\n\nHAIR REFERENCE: Use each person’s hair reference for broad attributes such as color, length, cut and texture, respecting their saved styling choices. Do not trace the exact fringe outline, parting, individual locks or silhouette from the reference photo; let hair fall naturally with the current pose, movement and scene. Keep each person’s facial identity and eye details anchored to their own face or eye reference, never the hair model’s face.';
+    const simon=people.find(p=>isSimon(p)&&images.some(r=>r.role===p.id&&r.slot==='hair'));
+    const other=people.filter(p=>p!==simon&&images.some(r=>r.role===p.id&&(r.slot==='hair'||r.slot==='custom'&&/发型|发色|hair/i.test(r.purpose))));
+    const guide=simon?'\n\n'+simon.name+' HAIR ONLY: Match his HAIR tile or hair file for the cut, color, part, volume and fringe direction. When consistent with that photo, preserve the warm sandy blond highlights over darker roots, longer softly waved top swept to one side, loose curved forelock falling partly over the forehead, and scissor-length sides with natural fullness. Avoid a dark cropped fade or upright spikes. Use the photo over generic short or messy hair descriptions. Allow light, wind, moisture and movement to affect strands without changing the cut. Never borrow the hair model’s eyes or face.':'';
+    return guide+(other.length?'\nHair for '+other.map(p=>p.name).join(', ')+': follow each person’s own cut, color and texture, letting strands move naturally. Do not transfer facial identity from hair photos.':'');
   }
   function maskDirection(people){
     const choices=people.filter(p=>!fullDesign(p.chosenFit)&&maskMode(p)!=='scene').map(p=>({name:p.name,mode:maskMode(p),visibleParts:p.visibleParts||null}));if(!choices.length)return '';
@@ -471,7 +477,8 @@
     const detailCols=Math.min(3,details.length),detailRows=detailCols?Math.ceil(details.length/detailCols):0;
     const detailH=detailRows*720;
     const panelParts=p=>{const refs=images.filter(r=>r.role===p.id&&!details.includes(r)),face=refs.find(isFaceReference),eyes=refs.find(r=>r.slot==='eyes'),partial=p.visibleParts&&!p.visibleParts.includes('face')&&!p.visibleParts.includes('scene'),primary=partial?(refs.find(r=>r.slot==='body')||refs[0]):face||eyes,eyeDetail=eyes&&eyes!==primary?eyes:null,maskDetail=refs.find(r=>(r.slot==='mask'||r.slot==='custom'&&/面具|面罩|口罩|头套|mask|balaclava/i.test(r.purpose))&&r!==primary),extra=refs.filter(r=>r!==primary&&r!==eyeDetail&&r!==maskDetail);return {face,eyes,partial,primary,eyeDetail,maskDetail,extra};};
-    const needed=Math.max(details.length?1100:1040,...people.map(p=>{const {eyeDetail,maskDetail,extra}=panelParts(p);return 700+(eyeDetail?300:0)+(maskDetail?360:0)+Math.ceil(extra.length/(extra.some(ref=>ref.slot==='tattoo')?2:3))*260;}));
+    const largeHair=(p,r)=>!facesOnly&&people.length<=3&&isSimon(p)&&r.slot==='hair';
+    const needed=Math.max(details.length?1100:1040,...people.map(p=>{const {eyeDetail,maskDetail,extra}=panelParts(p);return 700+(extra.some(r=>largeHair(p,r))?390:0)+(eyeDetail?300:0)+(maskDetail?360:0)+Math.ceil(extra.length/(extra.some(ref=>ref.slot==='tattoo')?2:3))*260;}));
     const height=facesOnly?960:Math.min(4096,pad*2+title+detailH+rows*needed+(rows-1)*gap),pw=Math.floor((width-pad*2-gap*(columns-1))/columns),ph=Math.floor((height-detailH-pad*2-title-gap*(rows-1))/rows);
     const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);ctx.fillStyle='#222';ctx.font='bold 24px sans-serif';ctx.fillText('GPHONE / IDENTITY REFERENCES — NOT THE FINAL COMPOSITION',pad,32);ctx.font='18px sans-serif';ctx.fillText('Use labeled details. Head angle, expression and gaze follow the written scene.',pad,60);ctx.fillText('Tiles are independently resized. Their size does NOT indicate head size or body proportions.',pad,84);
     const manifest=[];
@@ -488,9 +495,16 @@
       const primaryPixels=await draw(primary,x+12,y+50,pw-24,faceH,'P'+(i+1)+(partial?' VISIBLE '+p.visibleParts.join('/')+' ONLY / ':primary?.maskPortrait?' MASK / PRIMARY FACE + EYES / ':primary?.slot==='eyes'?' EYE IDENTITY / ':' PRIMARY FACE / ')+p.name);
       let ey=y+faceH+64;if(eyeDetail){await draw(eyeDetail,x+12,ey,pw-24,eyeH,'P'+(i+1)+' EYES / identity, not gaze');ey+=eyeH+12;}
       if(maskDetail){await draw(maskDetail,x+12,ey,pw-24,maskH,'P'+(i+1)+' MASK / '+(p.chosenMask||'design')+' / upper edge + print only');ey+=maskH+12;}
+      const hairIndex=extra.findIndex(r=>largeHair(p,r));
+      let hairPixels;
+      if(hairIndex>=0){
+        const hair=extra.splice(hairIndex,1)[0];
+        hairPixels=await draw(hair,x+12,ey,pw-24,378,'P'+(i+1)+' HAIR / CUT + COLOR ONLY');
+        ey+=390;
+      }
       const ec=Math.min(extra.some(ref=>ref.slot==='tattoo')?2:3,Math.max(1,extra.length)),er=Math.max(1,Math.ceil(extra.length/ec)),eh=Math.floor((y+ph-14-ey-12*(er-1))/er),ew=Math.floor((pw-24-12*(ec-1))/ec);
       for(let j=0;j<extra.length;j++)await draw(extra[j],x+12+(j%ec)*(ew+12),ey+Math.floor(j/ec)*(eh+12),ew,eh,'P'+(i+1)+' '+extra[j].purpose);
-      manifest.push({panel:'PERSON '+(i+1),name:p.name,faceReference:Boolean(face),primaryFaceSlot:face?.slot||null,eyeReference:Boolean(eyes),maskDetailReference:Boolean(maskDetail),visibleParts:p.visibleParts||null,faceUse:primary?.maskPortrait?'Match the entire masked head including eyes, silhouette and plate.':partial?'Face outside the frame; do not add it.':'Preserve the person’s facial geometry and landmarks from this primary face image. Reorient the same face in the scene; cloth is not facial anatomy.',eyeUse:eyes?'Use eye shape, spacing, iris color and brow identity; gaze follows scene.':'Use visible eyes from own face reference.',...(maskDetail?{maskUse:'Dedicated enlarged tile: garment construction and print design only, never a source of the person’s face, eyes or jaw shape.'}:{}),details:[...(maskDetail?[maskDetail]:[]),...extra].map(r=>r.purpose),primaryPixels:isFaceReference(primary||{})?primaryPixels:undefined});
+      manifest.push({hairPixels,panel:'PERSON '+(i+1),name:p.name,faceReference:Boolean(face),primaryFaceSlot:face?.slot||null,eyeReference:Boolean(eyes),maskDetailReference:Boolean(maskDetail),visibleParts:p.visibleParts||null,faceUse:primary?.maskPortrait?'Match the entire masked head including eyes, silhouette and plate.':partial?'Face outside the frame; do not add it.':'Preserve the person’s facial geometry and landmarks from this primary face image. Reorient the same face in the scene; cloth is not facial anatomy.',eyeUse:eyes?'Use eye shape, spacing, iris color and brow identity; gaze follows scene.':'Use visible eyes from own face reference.',...(maskDetail?{maskUse:'Dedicated enlarged tile: garment construction and print design only, never a source of the person’s face, eyes or jaw shape.'}:{}),details:[...(hairPixels?['HAIR']:[]),...(maskDetail?[maskDetail]:[]),...extra].map(r=>r.purpose),primaryPixels:isFaceReference(primary||{})?primaryPixels:undefined});
     }
     for(const [j,ref] of details.entries()){
       const i=people.findIndex(p=>p.id===ref.role),p=people[i],panel=manifest[i];
@@ -862,10 +876,36 @@
     if(p.maskFaceCut!=null)return Math.max(30,Math.min(100,Number(p.maskFaceCut)||100));
     return !p.personaId&&/^(Simon|Simon Riley)$/i.test(p.name?.trim())&&maskList(p).length>1?51:100;
   }
+  // The original Simon photo has an eye window above the printed lower mask.
+  // Work on request-local copies and leave already cropped wide details alone.
+  async function splitOriginal(p,images,mask,record){
+    if(!isSimon(p)||maskMode(p)!=='lower'||!(/原款/.test(p.chosenMask)||mask.image===p.images?.mask))return;
+    const eye=images.find(r=>r.role===p.id&&r.slot==='eyes');
+    const same=eye?.image===mask.image;
+    for(const ref of [eye,mask]){
+      if(!ref)continue;
+      let b;
+      try{
+        b=await createImageBitmap(imageBlob(ref.image));
+        const ratio=b.width/b.height;
+        if(ratio<.72||ratio>1.18||(ref===eye&&!same&&Math.abs(ratio-.89)>.04))continue;
+        const isEye=ref===eye;
+        const x=isEye?Math.floor(b.width*.27):0,y=Math.floor(b.height*(isEye ? .31 : .49));
+        const c=document.createElement('canvas');
+        c.width=b.width-x;c.height=isEye?Math.ceil(.18*b.height):b.height-y;
+        c.getContext('2d').drawImage(b,-x,-y);
+        const image=c.toDataURL('image/jpeg',.97);
+        if(!image.startsWith('data:image/'))throw Error();
+        images[images.indexOf(ref)]={...ref,image,purpose:isEye?'眉眼局部':'面罩下半部印花'};
+        record.note+=isEye?'；眉眼已局部截取':'；原款露发仅取下半部印花';
+      }catch{record.note+='；'+ref.purpose+'裁剪失败，保留原图';}finally{b?.close();}
+    }
+  }
   async function maskIdentity(people,images,record){
     for(const p of people){
       const mask=images.find(r=>r.role===p.id&&r.slot==='mask');
       if(!p.chosenMask||!mask)continue;
+      await splitOriginal(p,images,mask,record);
       if(p.maskPortrait&&(!p.visibleParts||p.visibleParts.some(v=>v==='scene'||v==='face'))){
         for(let i=images.length-1;i>=0;i--){
           const r=images[i];
@@ -1019,6 +1059,7 @@
           identities=board.manifest;
           referenceMapping='Image 1 is the identity reference board. Use each named panel’s PRIMARY FACE tile for that person’s likeness. A MASK / PRIMARY FACE tile is the complete masked head including eye identity. The scene determines pose and crop. VISIBLE PARTS tiles guide only the requested parts. Other tiles guide only their labeled details. Render a single scene without drawing the reference board or its labels.';
           record.transportMode='board';record.referenceAssetCount=images.length;record.boardPreview=board.preview;record.plannedImageCount=1;
+          for(const panel of board.manifest)if(panel.hairPixels)record.note+='；发型独立放大：'+panel.name+' '+panel.hairPixels.width+'×'+panel.hairPixels.height;
           const dimensions=board.manifest.filter(panel=>panel.primaryPixels).map(panel=>panel.name+' '+panel.primaryPixels.width+'×'+panel.primaryPixels.height);
           if(dimensions.length)record.note+='；参考板脸图尺寸：'+dimensions.join('、');
           for(const panel of board.manifest)if(panel.tattooPixels)record.note+='；纹身独立放大：'+panel.name+' '+panel.tattooPixels.width+'×'+panel.tattooPixels.height;
