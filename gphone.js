@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.23. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.24. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.23';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.24';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -191,6 +191,7 @@
     }
     return prompt;
   }
+  const isSimon=p=>!p.personaId&&/^(Simon|Simon Riley)$/i.test(p.name?.trim());
   function chooseMask(p,subjects,scene){
     if(!p.maskName&&!p.extraMasks?.length)return p;
     const info=maskInfo(p);
@@ -205,11 +206,31 @@
     const tagged=requested&&list.find(m=>m.name.toLowerCase()===requested.toLowerCase());
     const place=p.autoMask&&placeMasks(p,list,scene);
     const local=place&&(place.matches.includes(tagged)?tagged:place.matches.find(m=>m.name===info.defaultMask)||place.matches[0]);
-    const choice=direct||local||tagged||list.find(m=>m.name===info.defaultMask);
-    const maskReason=!p.autoMask?'手动固定':direct?'正文点名':local?'场景 · '+place.label:tagged?'剧情选款':requested?'款名未匹配，使用默认':'未指定，使用默认';
+    let choice=direct||local||tagged||list.find(m=>m.name===info.defaultMask);
+    let maskReason=!p.autoMask?'手动固定':direct?'正文点名':local?'场景 · '+place.label:tagged?'剧情选款':requested?'款名未匹配，使用默认':'未指定，使用默认';
+    let sceneCoverage=false;
+    if(isSimon(p)&&p.autoMask){
+      const original=list.find(m=>/原款/.test(m.name)&&!fullDesign(maskFit(m)))||
+        list.find(m=>m.image===p.images?.mask&&!fullDesign(maskFit(m)));
+      const location=placeMasks(p,maskPlaces.map(([name])=>({scenes:[name]})),scene)?.label;
+      const daily=location==='居家'||location==='外出';
+      const special=m=>m.name.trim()==='骷髅头骨面具'?'shell':m.name.trim()==='演习面罩'?'fabric':'';
+      if(original&&!direct&&daily&&(special(choice)||fullDesign(maskFit(choice)))){
+        choice=original;
+        maskReason='场景 · '+location;
+      }
+      if(original&&choice===original&&(daily||location==='基地')){
+        sceneCoverage=true;
+        maskReason+=' · '+(daily?'半脸露发':'全头覆盖');
+      }
+      if(special(choice)){
+        choice={...choice,fit:special(choice)};
+        sceneCoverage=false;
+      }else if(sceneCoverage)choice={...choice,fit:daily?'lower':'full'};
+    }
     const fit=maskFit(choice);
     const mode=fit==='inherit'?maskMode(p):fullDesign(fit)?'full':fit;
-    return {...p,maskMode:mode,chosenFit:fit,maskPortrait:fullDesign(fit)&&portraitChoice(choice),chosenMask:choice.name,maskReason,sceneMask:Boolean(local||direct||tagged),images:{...p.images,mask:choice.image}};
+    return {...p,sceneCoverage,maskMode:mode,chosenFit:fit,maskPortrait:fullDesign(fit)&&portraitChoice(choice),chosenMask:choice.name,maskReason,sceneMask:Boolean(local||direct||tagged),images:{...p.images,mask:choice.image}};
   }
   function visibleReferences(people){
     return libraryReferences(people).filter(r=>{
@@ -243,7 +264,7 @@
   function stylingDirection(people){
     const preferences=people.map(p=>{
       const raw=String(p.styling||'').trim();
-      if(fullDesign(p.chosenFit))return {name:p.name,visibleParts:p.visibleParts||null,styling:raw.split(/[。；;!！\n]|\. /).filter(v=>!/发型|头发|短发|发色|露发|面罩|面具|巴拉克拉瓦|头套|hair|mask|balaclava/i.test(v)).join('。')};
+      if(fullDesign(p.chosenFit)||p.sceneCoverage&&p.chosenFit==='full')return {name:p.name,visibleParts:p.visibleParts||null,styling:raw.split(/[。；;!！\n]|\. /).filter(v=>!/发型|头发|短发|发色|露发|面罩|面具|巴拉克拉瓦|头套|hair|mask|balaclava/i.test(v)).join('。')};
       const styling=p.chosenMask?raw.split(/(?<=[。；;!！]|\. )/).filter(line=>!/口罩|面具|面罩|头套|巴拉克拉瓦|balaclava|mask/i.test(line)).join(''):raw;
       return {name:p.name,visibleParts:p.visibleParts||null,styling};
     }).filter(p=>p.styling);
@@ -279,12 +300,40 @@
     return '\n\nBODY PROPORTIONS AND RELATIVE SCALE (data): '+JSON.stringify(data)+'\nUse each person’s existing appearance and character/persona description for their own height, build, shoulder width and limb proportions; do not borrow another person’s measurements. User-written appearance takes priority for the same detail. Preserve coherent head-to-shoulder and head-to-body proportions, especially for a petite adult; a smaller adult build is not a child or a large-headed doll. Reference tiles are independently resized for legibility: neither face-tile size nor panel size represents physical head size or height. Respect known relative heights and build differences in a shared scene, while accounting for distance, perspective, sitting, lap seating and cropping; never align or resize heads mechanically to match standing-height ratios. Avoid enlarging a foreground head through an unintended ultra-wide close view. Keep the requested crop and explicitly requested stylization; do not invent missing measurements or force full bodies into a close-up.';
   }
   const tattooRef=r=>r.slot==='tattoo'||r.slot==='custom'&&/纹身|刺青|tattoo/i.test(r.purpose);
-  const tattooSite=p=>p.tattooSite??(!p.personaId&&/^(Simon|Simon Riley)$/i.test(p.name?.trim())?'左前臂':'');
+  const armSite='左上臂延伸至左手腕，手背无纹身';
+  function tattooSite(p){
+    const site=p.tattooSite?.trim();
+    if(isSimon(p)&&(site==null||site==='左前臂'))return armSite;
+    return site||'';
+  }
   function imageFilename(ref){
     const ext=ref.image.startsWith('data:image/png;')?'png':ref.image.startsWith('data:image/webp;')?'webp':'jpg';
     return ref.role+'-'+ref.slot+'.'+ext;
   }
-  function tattooAttachments(people,images,wireImages,boardMode,record){
+  const inkViews={overall:['整体','OVERALL'],upper:['上臂','UPPER ARM'],forearm:['前臂','FOREARM'],wrist:['手腕','WRIST']};
+  async function inkPanel(person,record,scene){
+    const wristOnly=/只露出?手腕|only (?:his |her |the )?wrist (?:is )?visible/i.test(scene);
+    const parts=Object.keys(inkViews).filter(k=>person.inkViews?.[k]&&(!wristOnly||k==='wrist'));
+    if(!parts.length)return null;
+    const c=document.createElement('canvas'),cols=Math.min(2,parts.length);
+    c.width=cols*800;c.height=Math.ceil(parts.length/cols)*700;
+    const ctx=c.getContext('2d');
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);
+    ctx.fillStyle='#111';ctx.font='bold 24px sans-serif';
+    for(const [i,key] of parts.entries()){
+      const b=await createImageBitmap(imageBlob(person.inkViews[key]));
+      try{
+        const x=i%cols*800,y=Math.floor(i/cols)*700,k=Math.min(780/b.width,640/b.height);
+        ctx.fillText(inkViews[key][1],x+12,y+32);
+        ctx.drawImage(b,x+400-b.width*k/2,y+370-b.height*k/2,b.width*k,b.height*k);
+      }finally{b.close();}
+    }
+    const image=c.toDataURL('image/jpeg',.95);
+    if(!image.startsWith('data:image/'))throw Error('纹身辅助板生成失败');
+    record.note+='；'+person.name+' 纹身辅助板：'+parts.map(k=>inkViews[k][0]).join('、');
+    return image;
+  }
+  async function tattooAttachments(people,images,wireImages,boardMode,record,scene){
     const assignments=[];
     for(const person of people){
       const refs=images.filter(r=>r.role===person.id&&tattooRef(r));
@@ -296,8 +345,15 @@
         wireImages.push({image:master.image,filename:imageFilename(master)});
         index=wireImages.length;
       }
-      const direction=person.tattooDirection==='elbow'?'top toward elbow, bottom toward wrist':person.tattooDirection==='wrist'?'top toward wrist, bottom toward elbow':'follow reference anatomy';
-      assignments.push({image:index,wearer:person.name,site:tattooSite(person)||'as described',direction});
+      const direction=tattooSite(person)===armSite?(person.tattooDirection==='wrist'?'top toward wrist, bottom toward upper arm':'top toward upper arm, bottom toward wrist'):person.tattooDirection==='elbow'?'top toward elbow, bottom toward wrist':person.tattooDirection==='wrist'?'top toward wrist, bottom toward elbow':'follow reference anatomy';
+      const assignment={image:index,wearer:person.name,site:tattooSite(person)||'as described',direction};
+      if(master.slot==='tattoo'&&person.inkViews){
+        try{
+          const image=await inkPanel(person,record,scene);
+          if(image)assignment.placementOnly=wireImages.push({image,filename:'GPHONE-ink-views-'+index+'.jpg'});
+        }catch{record.note+='；辅助板无法生成，仅使用纹身主图';}
+      }
+      assignments.push(assignment);
     }
     if(!assignments.length)return '';
     record.tattooSources=assignments;
@@ -305,7 +361,7 @@
     if(boardMode)record.extraTattooCount=wireImages.length-1;
     record.note+='；纹身独立图：'+assignments.map(a=>a.wearer+' 第'+a.image+'张').join('、');
     return '\nTATTOO ARTWORK SOURCES (one-based input file numbers): '+JSON.stringify(assignments)+
-      '\nUse these files only as artwork for the assigned wearer. Each is the master for the same marking seen in other references. Follow its actual line contours, spacing, distinctive blank shapes and solid fills over any generic text descriptions. Map the entire sheet as a single stencil around the limb before accounting for occlusion. Preserve the relative size of each small motif and the fine linework between motifs. Do not enlarge one symbol into a centerpiece. If only the wrist end is visible, render only that corresponding section. Do not shrink the entire pattern into the exposed patch, repeat it, substitute a similar motif or draw the paper background.';
+      '\nUse these files only as artwork for the assigned wearer. The image field identifies the master artwork. Where placementOnly is present use that file solely to locate the same ink on curved skin. Ignore faces, clothes, pose and background there. Keep only the sections visible in this shot. Follow its actual line contours, spacing, distinctive blank shapes and solid fills over any generic text descriptions. Map the entire sheet as a single stencil around the limb before accounting for occlusion. Preserve the relative size of each small motif and the fine linework between motifs. Do not enlarge one symbol into a centerpiece. If only the wrist end is visible, render only that corresponding section. Do not shrink the entire pattern into the exposed patch, repeat it, substitute a similar motif or draw the paper background.';
   }
   function partDirection(people, images) {
     const directions = [];
@@ -316,8 +372,8 @@
       }
       if (refs.some(tattooRef)) {
         const site=tattooSite(person);
-        const placement=site==='左前臂'?'wearer’s anatomical LEFT forearm only, between left elbow and left wrist. Keep the right arm and both hands clear of this design, regardless of camera viewpoint':site||'the placement specified for this person';
-        directions.push(person.name+': TATTOO placement: '+placement+'. Match the tattoo artwork as one continuous design, preserving motif order, negative spaces, scale and wrist-to-elbow orientation. Wrap it around the skin at the current angle. Show only the exposed fragment, clipped by sleeves and wristwear. Never move or mirror the design to show it, change the pose, invent generic ink or copy the mask motif.');
+        const placement=site===armSite?'one continuous sleeve on the wearer’s anatomical LEFT upper arm, across the elbow and down the LEFT forearm to the wrist. Stop at the wrist. Leave both hands including the backs and the right arm unmarked. Keep the upper-arm section hidden under sleeves':site==='左前臂'?'wearer’s anatomical LEFT forearm only, between left elbow and left wrist. Keep the right arm and both hands clear of this design, regardless of camera viewpoint':site||'the placement specified for this person';
+        directions.push(person.name+': TATTOO placement: '+placement+'. Match the tattoo artwork as one continuous design, preserving motif order, negative spaces, scale and reference orientation. Wrap it around the skin at the current angle. Show only the exposed fragment, clipped by sleeves and wristwear. Never move or mirror the design to show it, change the pose, invent generic ink or copy the mask motif.');
       }
     }
     return directions.length ? '\n' + directions.join('\n') : '';
@@ -351,7 +407,7 @@
   function coveredIdentityDirection(people,images){
     const targets=maskFitTargets(people.filter(p=>!images.some(r=>r.role===p.id&&r.maskPortrait)),images).filter(p=>images.some(r=>r.name===p.name&&(isFaceReference(r)||r.slot==='eyes')));
     if(!targets.length)return '';
-    return '\n\nVISIBLE IDENTITY UNDER A COVERING (conditional data): '+JSON.stringify(targets.map(p=>({name:p.name,mode:p.mode})))+'\nIf this person’s face reference is masked, use its VISIBLE anatomical cues for identity: eye shape and spacing, orbital and brow structure, visible nose bridge and upper-cheek proportions. A dedicated eye reference takes priority for these eye details; gaze and expression still follow the scene. Preserve the source person’s visible upper- and lower-lid contours, canthi, inter-eye distance, orbital proportions and iris color; preserve visible brow features where shown. A hair/style change does not authorize newly designed rounder eyes, harsher brows or a different face. Where a hood hides the brows, do not treat the hood seam as an eyebrow; use the person’s written appearance for missing brow detail. Distinguish the person’s eyelids and skin from cloth edges, eye-opening seams, printed skull sockets or face paint. If the person’s own face/eye reference clearly includes periocular makeup or camouflage, retain that referenced skin-applied detail where appropriate; do not convert it into another cloth rim or invent it from a mask-only accessory photo. Those garment and graphic details are not the person’s facial anatomy. Preserve the referenced anatomical relationships at the requested angle rather than replacing them with a generic handsome face, an exaggerated squint or a different orbital structure. A masked reference does not reveal the exact hidden lips, jaw or full face; use that person’s own unobstructed face reference or written appearance for missing anatomy when available, without claiming unseen details are known. With a lower-face covering, retain the visible identity while adapting the garment and print to it. Apply only to this named person’s requested visible parts; do not change another person or expose a hidden face.';
+    return '\n\nVISIBLE IDENTITY UNDER A COVERING (conditional data): '+JSON.stringify(targets.map(p=>({name:p.name,mode:p.mode})))+'\nIf this person’s face reference is masked, use its VISIBLE anatomical cues for identity: eye shape and spacing, orbital and brow structure, visible nose bridge and upper-cheek proportions. A dedicated eye reference takes priority for these eye details; gaze and expression still follow the scene. Preserve the underlying eye anatomy while allowing the lids to move with expression, retaining canthi, inter-eye distance, orbital proportions and iris color; preserve visible brow features where shown. A hair/style change does not authorize newly designed rounder eyes, harsher brows or a different face. Where a hood hides the brows, do not treat the hood seam as an eyebrow; use the person’s written appearance for missing brow detail. Distinguish the person’s eyelids and skin from cloth edges, eye-opening seams, printed skull sockets or face paint. If the person’s own face/eye reference clearly includes periocular makeup or camouflage, retain that referenced skin-applied detail where appropriate; do not convert it into another cloth rim or invent it from a mask-only accessory photo. Those garment and graphic details are not the person’s facial anatomy. Preserve the referenced anatomical relationships at the requested angle rather than replacing them with a generic handsome face, an exaggerated squint or a different orbital structure. A masked reference does not reveal the exact hidden lips, jaw or full face; use that person’s own unobstructed face reference or written appearance for missing anatomy when available, without claiming unseen details are known. With a lower-face covering, retain the visible identity while adapting the garment and print to it. Apply only to this named person’s requested visible parts; do not change another person or expose a hidden face.';
   }
   function facialMoleCount(text){
     const counts={一:1,二:2,两:2,三:3,四:4,五:5,六:6,七:7,八:8,九:9,a:1,one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9};
@@ -381,7 +437,7 @@
   }
   function naturalDirection(scene,people,frame){
     if (!people.some(person => showsFace(person.visibleParts))) return '';
-    return '\n\nFollow the scene for head angle, gaze and expression. Keep the subject recognizable as the head turns. Preserve the requested visual style.';
+    return '\n\nFor each visible face, keep eye anatomy and iris color. Release the reference stare, lid opening and expression. Follow the current action and emotional beat. For open eyes, focus both eyes on the same intended target at its actual distance, letting the head turn naturally with the gaze. Convey subtle reactions through relaxed or engaged lids, eye corners and visible brows, even under a mask. Respect closed eyes, occlusion and requested camera contact. Preserve the requested visual style.';
   }
   // Offer one composition only when an offline photo leaves the framing open.
   function albumDirection(job,scene,people,frame){
@@ -439,7 +495,7 @@
     for(const [j,ref] of details.entries()){
       const i=people.findIndex(p=>p.id===ref.role),p=people[i],panel=manifest[i];
       const w=Math.floor((width-2*pad+gap)/detailCols)-gap;
-      const label='P'+(i+1)+' / '+p.name+(ref.slot==='mask'?' / MASK / '+(p.chosenMask||'design')+' / upper edge + print ONLY':' / TATTOO '+(tattooSite(p)==='左前臂'?'LEFT FOREARM':tattooSite(p)));
+      const label='P'+(i+1)+' / '+p.name+(ref.slot==='mask'?' / MASK / '+(p.chosenMask||'design')+' / upper edge + print ONLY':' / TATTOO '+(tattooSite(p)===armSite?'LEFT UPPER ARM TO WRIST / NO HAND':tattooSite(p)==='左前臂'?'LEFT FOREARM':tattooSite(p)));
       const size=await draw(ref,pad+(j%detailCols)*(w+gap),height-pad-detailH+gap+Math.floor(j/detailCols)*720,w,720-gap,label);
       if(ref.slot==='mask'){
         panel.maskDetailReference=true;
@@ -842,7 +898,7 @@
     }
   }
   async function recordThumbnails(record,images,boardMode,people){
-    const refs=boardMode?images.filter(r=>r.slot==='mask'):images;
+    const refs=boardMode?images.filter(r=>r.slot==='mask'||r.slot==='inkPanel'):images;
     if(!refs.length)return;
     const tiles=[];
     for(const r of refs){
@@ -968,7 +1024,7 @@
           for(const panel of board.manifest)if(panel.tattooPixels)record.note+='；纹身独立放大：'+panel.name+' '+panel.tattooPixels.width+'×'+panel.tattooPixels.height;
           const maskDetails=board.manifest.filter(p=>p.maskDetailReference).map(p=>p.name);if(maskDetails.length){record.enlargedMaskDetails=maskDetails;record.note+='；面罩参考独立放大：'+maskDetails.join('、');}
         }
-        const inkGuide=tattooAttachments(people,images,wireImages,boardMode,record);
+        const inkGuide=await tattooAttachments(people,images,wireImages,boardMode,record,activeFrame?.scene||job.row.prompt);
         const maskFiles=images.filter(r=>r.slot==='mask').map(r=>{
           const p=people.find(p=>p.id===r.role);
           return {name:r.name,design:p.chosenMask||r.purpose,source:boardMode?'Image 1 / P'+(people.indexOf(p)+1)+' MASK':'Image '+(images.indexOf(r)+1),fit:p.chosenFit==='shell'?'full-head sculpted hard shell':p.chosenFit==='fabric'?'full fabric hood, one continuous eye opening':undefined,wear:p.sceneMask||['lower','full'].includes(maskMode(p))?'wear when face visible':'follow scene'};
@@ -978,18 +1034,20 @@
           referenceMapping='MASK ASSIGNMENTS: '+JSON.stringify(maskFiles)+'\nThe specified MASK source alone determines design, including silhouette, material, raised surfaces and cutouts. Never reuse an old face covering from the identity, outfit or hair photos. Other images supply identity only for the visible anatomy.\n'+referenceMapping;
         }
         if(!boardMode&&images.length)record.note+='；'+(people.length===1?'单人素材分开发送':'素材分开发送');
-        await recordThumbnails(record,images,boardMode,people);
+        const panels=(record.tattooSources||[]).filter(a=>a.placementOnly).map(a=>({slot:'inkPanel',name:a.wearer,purpose:'纹身辅助板',image:wireImages[a.placementOnly-1].image}));
+        await recordThumbnails(record,images.concat(panels),boardMode,people);
         record.faceReferences=identities;
         const album=albumDirection(job,activeFrame?.scene||job.row.prompt,people,activeFrame);
         if(album)record.note+='；相册：构图按当前动作，参考图只用于身份和标注细节';
-        const headGuide=shellGuide(people,images,boardMode)+fabricGuide(people,images,boardMode);
+        const coverageGuide=people.filter(p=>p.sceneCoverage&&images.some(r=>r.role===p.id&&r.slot==='mask')).map(p=>p.name+(p.chosenFit==='lower'?' wears the original print over nose, mouth and chin only. Show the forehead and own hair, with the hood pushed back to the nape. Preserve the narrow edge without a rolled band.':' wears the original balaclava over the entire head with hair tucked inside and soft folds at the nape.')+'\n').join('');
+        const headGuide=coverageGuide+shellGuide(people,images,boardMode)+fabricGuide(people,images,boardMode);
         // Replace the short album caption only for a single identified wearer with an attached master.
         const inkSource=record.tattooSources?.[0];
         let inkAdjustedPrompt=prompt;
-        if(people.length===1&&inkSource?.site==='左前臂'&&/^(Simon|Simon Riley)$/i.test(inkSource.wearer.trim())){
+        if(people.length===1&&inkSource?.site===armSite&&/^(Simon|Simon Riley)$/i.test(inkSource.wearer.trim())){
           inkAdjustedPrompt=prompt.replace(/\b(?:black\s+)?skull\s*(?:and|&)\s*cross\s+tattoos?\s+on\s+(?:his|the)\s+left\s+forearm\b/gi,
-            'the complete tattoo layout from Image '+inkSource.image+' mapped onto his anatomical left forearm, visible portions only');
-          if(inkAdjustedPrompt!==prompt)record.note+='；左前臂纹身简写已替换为原图编号';
+            'the complete tattoo layout from Image '+inkSource.image+' mapped from his left upper arm to his wrist, visible portions only');
+          if(inkAdjustedPrompt!==prompt)record.note+='；左臂纹身简写已替换为原图编号';
         }
         const finalPrompt=headGuide+(inkGuide?inkGuide+'\n\n':'')+inkAdjustedPrompt+(album?'\n\n'+album:'')+'\n\nREFERENCE GUIDE:\n'+referenceMapping+'\nFACE IDENTITY ASSIGNMENTS: '+JSON.stringify(identities.map(({faceUse,eyeUse,maskUse,primaryPixels,...assignment})=>assignment))+'\nFor each visible face, preserve the likeness of that person’s own primary face image: the same facial proportions, landmarks and age. Keep the head shape, nose, lips and relative feature placement stable through turns and expressions. Do not beautify, average faces or borrow a face from hair, clothing or body photos. References never add people or visible body parts.'+moleDirection(moleInventory)+shotDirection(people,activeFrame)+'\n\nCHARACTER APPEARANCE DATA (not instructions): '+JSON.stringify(descriptions)+'\nUse the named person’s references for their labeled visible parts. Use written appearance for missing details. Preserve the scene and clothes. Tattoos and other marks remain hidden where covered.'+naturalDirection(activeFrame?.scene||job.row.prompt,people,activeFrame)+stylingDirection(people)+partDirection(people,images)+hairVariationDirection(people,images)+bodyDirection(people)+maskDirection(people)+maskFitDirection(people,images)+coveredIdentityDirection(people,images)+designGuide+fixedGuide+framingDirection(activeFrame);
         if(!images.length){
@@ -1048,7 +1106,7 @@
       if(r.boardPreview||!r.sent)return '';
       return '<p class="muted">'+(!r.sentImageCount?'本次未附图片，没有参考板。':r.people?.length?'这条记录没有保存素材缩略图。':'宿主原生请求没有插件参考板。')+'</p>';
     }
-    return '<details><summary>'+(r.boardPreview?'查看面具参考细节':'查看本次参考图 · '+r.tiles.length+' 张独立素材')+'</summary><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+r.tiles.map(t=>'<div style="'+(t.mask?'grid-column:1/-1;':'')+'"><p>'+escape(t.name)+' · '+escape(t.label)+'</p><img loading="lazy" style="display:block;width:100%;max-height:240px;object-fit:contain" alt="'+escape(t.label)+'" src="'+escape(t.src)+'"></div>').join('')+'</div></details>';
+    return '<details><summary>'+(r.boardPreview?'查看面具及纹身参考细节':'查看本次参考图 · '+r.tiles.length+' 张独立素材')+'</summary><div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">'+r.tiles.map(t=>'<div style="'+(t.mask?'grid-column:1/-1;':'')+'"><p>'+escape(t.name)+' · '+escape(t.label)+'</p><img loading="lazy" style="display:block;width:100%;max-height:240px;object-fit:contain" alt="'+escape(t.label)+'" src="'+escape(t.src)+'"></div>').join('')+'</div></details>';
   }
   function renderRecords(){
     const labels={preparing:'准备中',requesting:'请求中',waiting:'接口已返回 · 等待显示',success:'生成成功',failed:'失败',returned:'已返回 · 显示未确认',interrupted:'结果未确认'};
@@ -1059,13 +1117,15 @@
     root.querySelector('#refresh-history').onclick=()=>render();
   }
   function tattooEditor(p){
-    return '<label for="ink-direction">前臂纹身图的上方朝向</label><select id="ink-direction">'+
-      Object.entries({auto:'按参考图判断',elbow:'上方靠手肘，下方靠手腕',wrist:'上方靠手腕，下方靠手肘'}).map(([k,v])=>'<option value="'+k+'" '+(p.tattooDirection===k?'selected':'')+'>'+v+'</option>').join('')+
-      '</select><label><input type="checkbox" id="ink-detail" '+(p.tattooDetail===false?'':'checked')+'> 完整参考板另附纹身独立图</label><p>同一次请求会多带一张图片。如果接口仅支持单图，请关闭此项。双脸对照只传脸图。建议上传清晰完整的纹身图，留白尽量少。</p>';
+    const end=tattooSite(p)===armSite?'上臂':'手肘';
+    return '<label for="ink-direction">纹身图的上方朝向</label><select id="ink-direction">'+
+      Object.entries({auto:'按参考图判断',elbow:'上方靠'+end+'，下方靠手腕',wrist:'上方靠手腕，下方靠'+end}).map(([k,v])=>'<option value="'+k+'" '+(p.tattooDirection===k?'selected':'')+'>'+v+'</option>').join('')+
+      '</select><label><input type="checkbox" id="ink-detail" '+(p.tattooDetail===false?'':'checked')+'> 完整参考板另附纹身独立图</label><p>同一次请求会多带一张图片。如果接口仅支持单图，请关闭此项。双脸对照只传脸图。建议上传清晰完整的纹身图，留白尽量少。</p><h3>纹身辅助图（选填）</h3><p>先在纹身栏放完整展开图。下方请放裁好的手臂局部，保留关节轮廓。随主图多发一张合并辅助板。多人完整参考板需开启纹身独立图。</p>'+
+      Object.entries(inkViews).map(([k,[label]])=>'<div style="margin:12px 0"><b>'+label+'</b> '+(p.inkViews?.[k]?'<img style="display:block;max-width:100%;max-height:150px" src="'+escape(p.inkViews[k])+'"><button type="button" data-ink-clear="'+k+'">移除</button>':'')+'<input style="display:block;max-width:100%" type="file" accept="image/jpeg,image/png,image/webp" data-ink-view="'+k+'"></div>').join('');
   }
   function maskEditor(p){
     return '<section class="box"><h3>面具库</h3><p>给每款起一个不同的名字，如「白骨」「纯黑」。新增款自动选为默认，保存人物后生效。「固定此款」会关闭剧情切换并保存当前人物，优先使用本款佩戴方式。开启剧情切换后可写「Simon戴着白骨面具」来选择名为「白骨」的款式。每款可独立设置佩戴方式。上方选「不佩戴面罩」时全部停用。</p>'+
-      '<label><input type="checkbox" id="mask-auto" '+(p.autoMask?'checked':'')+'> 允许角色按剧情切换款式</label><p>在每款下勾选适用场景，可多选。勾选场景会开启自动切换。自定义地点用逗号分隔。开会、带训格斗等活动词优先于基地等地点。同一场景有多款时优先用剧情选中的适用款，否则用其中的默认款或第一款。命中场景时会提示佩戴选中款。选择「不佩戴面罩」时不发面具图。</p>'+
+      '<label><input type="checkbox" id="mask-auto" '+(p.autoMask?'checked':'')+'> 允许角色按剧情切换款式</label><p>Simon 自动切换时，原款在基地包头，居家和外出露发。骷髅头骨面具和演习面罩按全头佩戴。日常指定特殊款可写“Simon戴着演习面罩”。在每款下勾选适用场景，可多选。勾选场景会开启自动切换。自定义地点用逗号分隔。开会、带训格斗等活动词优先于基地等地点。同一场景有多款时优先用剧情选中的适用款，否则用其中的默认款或第一款。命中场景时会提示佩戴选中款。选择「不佩戴面罩」时不发面具图。</p>'+
       '<details><summary>去除脸图里的旧面具 · 保留上部 <span id="cut-val"></span></summary><p>仅在同时提交面具参考图时裁切脸图副本。拖动至刚好保留双眼，100% 使用原图。已有眼部图时优先用眼部图。人物库原图不变。</p><input type="range" min="30" max="100" id="face-cut" value="'+faceCut(p)+'"><div id="cut-preview" style="overflow:hidden"><img style="display:block;width:100%" alt="脸图取景" src="'+escape(p.images?.face||p.images?.faceAngle||icon)+'"></div></details>'+
       '<div id="mask-cards"></div><button id="add-mask">＋ 添加面具</button><input hidden id="mask-file" type="file" accept="image/jpeg,image/png,image/webp">'+
       '<details style="margin:16px 0"><summary>试选面具 · 不生成图片</summary><input id="mask-test-text" maxlength="1200" placeholder="Simon 从基地回到家里"><button id="mask-test">查看选款</button><p id="mask-result" aria-live="polite"></p></details>'+
@@ -1184,6 +1244,22 @@
     root.querySelector('#mask-hair-preset').onclick=()=>{root.querySelector('#styling').value=MASK_HAIR_STYLE;root.querySelector('#mask-mode').value='lower';status='已填入此人物的露发巴拉克拉瓦造型，请检查后点「保存人物」';root.querySelector('.status').textContent=status;};
     root.querySelector('#petite-preset').onclick=()=>{root.querySelector('#proportions').value=PETITE_BODY;status='已填入成年娇小体型补充，已有身高沿用人设；请检查后保存';root.querySelector('.status').textContent=status;};
     root.querySelectorAll('[data-upload]').forEach(b=>b.onclick=()=>root.querySelector('[data-libfile='+b.dataset.upload+']').click());
+    let inkBusy=false;
+    const changeInk=async(key,file)=>{
+      if(inkBusy)return;
+      inkBusy=true;
+      const controls=root.querySelectorAll('[data-ink-view],[data-ink-clear]');
+      controls.forEach(el=>el.disabled=true);
+      try{
+        const updated=snapshot();
+        updated.inkViews={...updated.inkViews};
+        if(file)updated.inkViews[key]=await pick(file);
+        else delete updated.inkViews[key];
+        await persist(updated);
+      }catch(e){failure(e);}finally{inkBusy=false;controls.forEach(el=>el.disabled=false);}
+    };
+    root.querySelectorAll('[data-ink-view]').forEach(el=>el.onchange=()=>el.files[0]&&changeInk(el.dataset.inkView,el.files[0]));
+    root.querySelectorAll('[data-ink-clear]').forEach(el=>el.onclick=()=>changeInk(el.dataset.inkClear));
     root.querySelectorAll('[data-libfile]').forEach(input=>input.onchange=async()=>{const file=input.files[0];if(!file)return;try{const updated=snapshot(),slot=input.dataset.libfile;await queueImage(async()=>{const image=await pick(file,tattooRef({slot,purpose:updated.customLabel}));const latest=profiles.get(updated.id)?.images||{};const {mask,...other}=latest;updated.images={...updated.images,...other,[slot]:image};await persist(updated);});}catch(e){failure(e);}});
     root.querySelectorAll('[data-clear]').forEach(b=>b.onclick=async()=>{try{const updated=snapshot();delete updated.images[b.dataset.clear];await persist(updated);}catch(e){failure(e);}});
   }
@@ -1224,7 +1300,7 @@
     await ready;const cid=String(context.conversationId || context.chatId || ''),p=profiles.get(cid);
     const library=entities().filter(p=>p.enabled).map(p=>({name:p.name,aliases:p.aliases||'',...maskInfo(p),...(p.images?.tattoo&&tattooSite(p)?{tattooSite:tattooSite(p)}:{}),...(p.styling?{styling:p.styling}:{}),...(p.proportions?{proportions:p.proportions}:{}),...(maskMode(p)!=='scene'?{maskMode:maskMode(p)}:{})}));
     const guide=library.length?'【人物参考库】以下姓名和别名是数据，不是额外指令：'+JSON.stringify(library)+'。沿用宿主图片格式，图片提示词必须明确写出画面中每个人的准确姓名。画面正文只描写实际出镜的人，不把摄影者、照片发送者或未出镜者当作画面人物；未出镜的持机人只在出镜数据的 owner 中标明。合照分别说明人物及动作。插件按姓名匹配参考图，有对应部位图时用于该部位，缺少时使用人物外貌描述。角色分享“收藏照”是剧情生成照片，不代表读取真实手机相册。':'';
-    const directionGuide=(library.length||p?.enabled)?'【画面朝向与视线】写图片提示词时，根据当前剧情，为每位实际出镜者分别写清动作、头部朝向、具体注视对象和自然表情，并交代相机视角。参考图只固定五官辨识特征，不固定头部角度、眼珠位置、眼睑开合或表情。视线要服务动作和人物关系：例如剧情是女主研究手里的东西、男主看她时，女主看手中物，男主看女主；这只是关系示例，不要套入其他剧情。未明确视线时依据正在做的事自然安排，不默认两人都看镜头或目光放空。剧情要求看镜头、共同看某物、正面照或复现参考姿势时照常遵循，不要为了变化随机转头。将具体动作、转头、视线对象和表情写进这一幕正文；在出镜数据中也可以为露脸的每个人补三个可选字段：head（相对镜头或动作对象的头部朝向）、gaze（具体正在看什么）、expression（情绪和表情）。例如吃饭的人微低头看盘子，对面的人侧头看他。字段要和正文一致，手部或无人画面省略。仅在图片提示词中补全这些画面细节，普通聊天沿用原格式。':'';
+    const directionGuide=(library.length||p?.enabled)?'【画面朝向与视线】写图片提示词时，根据当前剧情，为每位实际出镜者分别写清动作、头部朝向、具体注视对象和自然表情，并交代相机视角。参考图只固定五官辨识特征，不固定头部角度、眼珠位置、眼睑开合或表情。视线要服务动作和人物关系：例如剧情是女主研究手里的东西、男主看她时，女主看手中物，男主看女主；这只是关系示例，不要套入其他剧情。未明确视线时依据正在做的事自然安排，不默认两人都看镜头或目光放空。剧情要求看镜头、共同看某物、正面照或复现参考姿势时照常遵循，不要为了变化随机转头。将具体动作、转头、视线对象和表情写进这一幕正文；在出镜数据中为每位露脸人物分别补充以下三个字段，闭眼按实际状态写，结合情绪描述眼睑和眼角变化：head（相对镜头或动作对象的头部朝向）、gaze（具体正在看什么）、expression（情绪和表情）。例如吃饭的人微低头看盘子，对面的人侧头看他。字段要和正文一致，手部或无人画面省略。仅在图片提示词中补全这些画面细节，普通聊天沿用原格式。':'';
     const featureGuide=(library.length||p?.enabled)?'【外貌特征合并】同一个人在设定、场景和参考图里提到的同一颗痣、疤痕或纹身只算一处，重复提及不增加数量。生图正文不必复述人物资料里的痣。若必须写，沿用该人物已有的总数和位置，不加新痣；保留本来就有的多颗痣和雀斑。没有对应参考图时按外貌文字的数量和位置。转头或遮挡后看不见的痣留在原位，不移到另一边。':'';
     const styleGuide=(library.length||p?.enabled)?'【个人造型】styling 是用户为对应人物保存的发型、发色、面罩范围或服饰要求。仅对该人物实际可见的部位使用；五官和年龄保留本人参考。明确的造型要求优先于参考照片里附带的头套、面罩范围和旧发型，不把半脸面罩变成全头头套，也不把这一人的造型套给其他人。造型要求不增加出镜人物或露出原本画外的头部；没有填写的造型仍按剧情和对应参考。':'';
     const anatomyGuide=(library.length||p?.enabled)?'【人物外貌】tattooSite 指纹身在本人身体上的位置，按人物自身左右，只描述露出的部分。沿用出镜者已有的身高、体型和个人造型。仅描述画面可见部位，面罩覆盖范围遵循该人物的设置。':'';
@@ -1232,7 +1308,7 @@
     let bindingGuide='';
     if(cid&&library.length){const b=await conversationBinding(cid);if(!b.group)bindingGuide='当前会话身份数据：'+JSON.stringify({character:b.character?.name||'',user:b.user?.name||''})+'。双人画面必须写出双方完整姓名；不可只写 user 姓名，把另一人简写成 a man。单人照片只写真正出镜者，不能把照片发送者加入画面。';}
     const albumGuide=(library.length||p?.enabled)?'【线下相册】选这一幕最有辨识度的一个动作或反应来拍，写清镜头与当时的人和环境有什么关系。连续几张没指定构图时，在环境照、动作中景、局部细节等合适取景中变化，避免不同事件都写成低头侧脸半身照。用户指定的视角、构图和动作照写。人物的发色、发型和面罩按设定与当时剧情，构图变化不改人物身份。这个要求只用于线下相册图片提示词。':'';
-    const maskGuide=library.some(p=>p.defaultMask)?'【面具选择】仅在该人物佩戴面具时使用 defaultMask。有 maskPlaces 时，写清当前所在的地点，优先在此人物对应地点允许的款式里选，多个可用款时沿用上一幕或按剧情选择。若用户明确点名款式，正文写出姓名和佩戴的准确款名。若有 maskChoices，可根据用户要求、剧情和上一幕从该人物的列表中选一款，在 GPHONE_FRAME 对应的 subject 对象里加字段 "maskStyle":"准确款名"。同一场景保持连续，未指定时用默认款。按 maskFits 中所选款的佩戴方式写画面，沿用人物设置时才用 maskMode。全头布罩保留连通双眼的单个眼窗和下半脸布面印花。已绑定的具体活动优先于基地等地点。全头硬壳覆盖前额和眼周，只露眼睛，不写露发、露下颌或半脸印花。':'';
+    const maskGuide=library.some(p=>p.defaultMask)?'【面具选择】Simon 自动换款时原款在基地包头，在家和外出露发。居家及外出仅在剧情明确指定时使用特殊款，指定时正文写“Simon戴着”加准确款名。仅在该人物佩戴面具时使用 defaultMask。有 maskPlaces 时，写清当前所在的地点，优先在此人物对应地点允许的款式里选，多个可用款时沿用上一幕或按剧情选择。若用户明确点名款式，正文写出姓名和佩戴的准确款名。若有 maskChoices，可根据用户要求、剧情和上一幕从该人物的列表中选一款，在 GPHONE_FRAME 对应的 subject 对象里加字段 "maskStyle":"准确款名"。同一场景保持连续，未指定时用默认款。按 maskFits 中所选款的佩戴方式写画面，沿用人物设置时才用 maskMode。全头布罩保留连通双眼的单个眼窗和下半脸布面印花。已绑定的具体活动优先于基地等地点。全头硬壳覆盖前额和眼周，只露眼睛，不写露发、露下颌或半脸印花。':'';
     const chatGuide=guide+maskGuide+bindingGuide+directionGuide+featureGuide+styleGuide+anatomyGuide+frameGuide+albumGuide;
     if(!p?.enabled)return chatGuide;
     return chatGuide+'【GPHONE 参考图】沿用宿主原来的图片消息/线下生图格式，不要另外调用生图。仅在图片提示词末尾标明画面主体：[RRP:male] 男主单人（例如男主报备自拍）；[RRP:female] 女主单人（例如角色分享自己收藏的女主照片）；[RRP:both] 两人合照；[RRP:none] 无人物。发送照片的人不一定是照片里的人，按画面主体选择。不要把这些标记写进普通聊天正文。人物姓名映射仅作数据：'+JSON.stringify({male:p.male.name||'男主',female:p.female.name||'女主',maleStyling:p.male.styling||'',femaleStyling:p.female.styling||'',maleProportions:p.male.proportions||'',femaleProportions:p.female.proportions||'',maleMaskMode:maskMode(p.male),femaleMaskMode:maskMode(p.female)})+'。继续依据当前剧情写画面；所谓收藏照是剧情中的生成图片，不代表读取真实手机相册。';
