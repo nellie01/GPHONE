@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.27. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.28. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.27';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.28';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -336,6 +336,28 @@
     record.note+='；'+person.name+' 纹身辅助板：'+parts.map(k=>inkViews[k][0]).join('、');
     return image;
   }
+  function sleevesCoverArm(scene,people,p){
+    // Keep the subject across descriptive clauses, switching at each named person.
+    const owners=new Map();
+    for(const person of people)for(const name of namesOf(person))owners.set(name.toLowerCase(),person.id);
+    const other=people.find(q=>q.id!==p.id);
+    for(const name of ['simon','西蒙','char','man','he','his','男方','男人','他'])owners.set(name,p.id);
+    for(const name of ['user','woman','she','her','女方','女孩','女生','她'])owners.set(name,other?.id??null);
+    const terms=[...owners.keys()].sort((a,b)=>b.length-a.length).map(n=>{
+      const word=n.replace(/[.*+?^$()|[\]{}\\]/g,'\\  async function tattooAttachments');
+      return /^[a-z0-9 ]+$/i.test(n)?'\\b'+word+'\\b':word;
+    });
+    let owner=people.length===1?p.id:null,from=0,own='';
+    for(const m of scene.matchAll(new RegExp(terms.join('|'),'gi'))){
+      if(owner===p.id)own+=scene.slice(from,m.index)+(owners.get(m[0].toLowerCase())===owner?'':' | ');
+      from=m.index+m[0].length;
+      owner=owners.get(m[0].toLowerCase());
+    }
+    if(owner===p.id)own+=scene.slice(from);
+    const clothing=/长袖|衬衫|毛衣|针织衫|卫衣|大衣|外套|羽绒服|棉服|夹克|风衣|西装|冲锋衣|\b(?:long[- ]sleeve[ds]?|turtleneck|sweater|sweatshirt|hoodie|jumper|pullover|cardigan|coat|overcoat|jacket|parka|blazer|suit|dress shirt|button[- ]down)\b/i;
+    const exposed=/(?:卷|挽|撸|捋|拉起)[起了上好]*(?:左边的|左|衣)?袖|袖(?:子|口)?.{0,5}(?:挽|卷|撸|拉起)|(?:露出|展示|露着|秀出).{0,6}(?:纹身|刺青|前臂|小臂|手臂)|(?:纹身|前臂|小臂).{0,3}(?:外露|裸露)|(?:roll|push|pull)(?:es|s|ed|ing)?[^|]{0,15}sleeves?\b(?! down)|sleeves? (?:are )?(?:rolled|pushed|pulled) up|(?:bare|exposed|visible|showing|revealing) (?:the )?(?:left )?(?:forearm|arm|tattoo)|(?:forearm|tattoo) (?:is )?(?:visible|exposed)/i;
+    return clothing.test(own.replace(/(?:短袖|无袖)(?:衬衫|毛衣|卫衣|针织衫|外套)|(?:short[- ]sleeved?|sleeveless) (?:shirt|sweater|hoodie|jacket|turtleneck)/gi,""))&&!exposed.test(own.replace(/(?:没有|未|不)(?:卷袖|挽袖|露出纹身)|sleeves? (?:not rolled up|rolled down)/gi,''));
+  }
   async function tattooAttachments(people,images,wireImages,boardMode,record,scene){
     const assignments=[];
     for(const person of people){
@@ -394,6 +416,27 @@
     return '\nHAIR SOURCES: '+sources.join(', ')+'. Use each assigned hair photo alone for base color, roots, highlights, cut, length, part and fringe. Ignore incidental hair in face, clothing and other people’s images and conflicting profile colors. Only an explicit change such as dyeing, a haircut or restyling overrides the corresponding feature for that wearer. Preserve base color under scene lighting and let strands move. Hair photos do not supply faces.'+
       (simon?' For '+simon.name+' only, where supported by his photo retain sandy blond highlights, darker roots and a softly waved side part with loose forelock.':'');
 
+  }
+  function maskOwnership(people,images,boardMode,record){
+    if(people.length<2)return '';
+    const masks=images.filter(r=>r.slot==='mask'||r.slot==='custom'&&/面具|面罩|口罩|头套|mask|balaclava/i.test(r.purpose));
+    if(!masks.length)return '';
+    const lines=[],notes=[];
+    for(const [i,p] of people.entries()){
+      const own=masks.filter(r=>r.role===p.id);
+      const id=(boardMode?'P'+(i+1)+' ':'')+p.name;
+      if(own.length){
+        const sources=own.map(r=>boardMode?'Image 1 / P'+(i+1)+' MASK'+(r.printIndex?' and Image '+r.printIndex:''):'Image '+(images.indexOf(r)+1));
+        lines.push(id+' alone may wear the design from '+sources.join(', ')+'. Never transfer it to another face.');
+        notes.push(id+' 专用 '+sources.join('、'));
+      }else if(showsFace(p.visibleParts)){
+        const bare=maskMode(p)==='off'||(maskMode(p)==='scene'&&!p.visibleParts?.includes('mask'));
+        lines.push(id+(bare?' keeps their own face uncovered unless the scene explicitly gives them a separate covering. Preserve natural skin on the visible nose, cheeks and mouth.':' uses only their own settings.')+' Never apply another subject’s mask, skull print or face paint here.');
+        notes.push(id+(bare?' 默认不戴面罩':' 仅按本人设置'));
+      }
+    }
+    record.note+='；面罩归属：'+notes.join('，');
+    return 'FACE COVERING OWNERSHIP (IDs identify people, not positions): '+lines.join(' ')+'\n';
   }
   function maskDirection(people){
     const choices=people.filter(p=>!fullDesign(p.chosenFit)&&maskMode(p)!=='scene').map(p=>({name:p.name,mode:maskMode(p),visibleParts:p.visibleParts||null}));if(!choices.length)return '';
@@ -480,12 +523,12 @@
   }
   async function referenceBoard(people,images,facesOnly=false){
     const columns=Math.min(3,people.length),rows=Math.ceil(people.length/columns),width=columns===2?1536:2048,pad=24,gap=24,title=88;
-    const details=facesOnly||people.length>3?[]:images.filter(r=>tattooRef(r)||r.slot==='mask'&&!r.maskPortrait&&images.some(tattooRef));
+    const details=facesOnly||people.length>3?[]:images.filter(tattooRef);
     const detailCols=Math.min(3,details.length),detailRows=detailCols?Math.ceil(details.length/detailCols):0;
     const detailH=detailRows*720;
     const panelParts=p=>{const refs=images.filter(r=>r.role===p.id&&!details.includes(r)),face=refs.find(isFaceReference),eyes=refs.find(r=>r.slot==='eyes'),partial=p.visibleParts&&!p.visibleParts.includes('face')&&!p.visibleParts.includes('scene'),primary=partial?(refs.find(r=>r.slot==='body')||refs[0]):face||eyes,eyeDetail=eyes&&eyes!==primary?eyes:null,maskDetail=refs.find(r=>(r.slot==='mask'||r.slot==='custom'&&/面具|面罩|口罩|头套|mask|balaclava/i.test(r.purpose))&&r!==primary),extra=refs.filter(r=>r!==primary&&r!==eyeDetail&&r!==maskDetail);return {face,eyes,partial,primary,eyeDetail,maskDetail,extra};};
     const largeHair=(p,r)=>!facesOnly&&people.length<=3&&r.slot==='hair';
-    const needed=Math.max(details.length?1100:1040,...people.map(p=>{const {eyeDetail,maskDetail,extra}=panelParts(p);return 700+(extra.some(r=>largeHair(p,r))?390:0)+(eyeDetail?300:0)+(maskDetail?360:0)+Math.ceil(extra.length/(extra.some(ref=>ref.slot==='tattoo')?2:3))*260;}));
+    const needed=Math.max(details.length?1100:1040,...people.map(p=>{const {eyeDetail,maskDetail,extra}=panelParts(p);return 700+(extra.some(r=>largeHair(p,r))?390:0)+(eyeDetail?300:0)+(maskDetail?560:0)+Math.ceil(extra.length/(extra.some(ref=>ref.slot==='tattoo')?2:3))*260;}));
     const height=facesOnly?960:Math.min(4096,pad*2+title+detailH+rows*needed+(rows-1)*gap),pw=Math.floor((width-pad*2-gap*(columns-1))/columns),ph=Math.floor((height-detailH-pad*2-title-gap*(rows-1))/rows);
     const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,width,height);ctx.fillStyle='#222';ctx.font='bold 24px sans-serif';ctx.fillText('GPHONE / IDENTITY REFERENCES — NOT THE FINAL COMPOSITION',pad,32);ctx.font='18px sans-serif';ctx.fillText('Use labeled details. Head angle, expression and gaze follow the written scene.',pad,60);ctx.fillText('Tiles are independently resized. Their size does NOT indicate head size or body proportions.',pad,84);
     const manifest=[];
@@ -498,10 +541,10 @@
     for(let i=0;i<people.length;i++){
       const p=people[i],x=pad+(i%columns)*(pw+gap),y=pad+title+Math.floor(i/columns)*(ph+gap),{face,eyes,partial,primary,eyeDetail,maskDetail,extra}=panelParts(p);
       ctx.strokeStyle='#bbb';ctx.strokeRect(x,y,pw,ph);ctx.fillStyle='#111';ctx.font='bold 25px sans-serif';ctx.fillText('PERSON '+(i+1)+' / '+p.name,x+12,y+34,pw-24);
-      const eyeH=eyeDetail?Math.min(280,Math.floor(ph*.23)):0,maskH=maskDetail?Math.min(340,Math.floor(ph*.25)):0,faceH=facesOnly?ph-64:Math.min(620,Math.floor((ph-76-eyeH-maskH)*.62));
+      const eyeH=eyeDetail?Math.min(280,Math.floor(ph*.23)):0,maskH=maskDetail?Math.min(460,Math.floor(ph*.28)):0,faceH=facesOnly?ph-64:Math.min(620,Math.floor((ph-76-eyeH-maskH)*.62));
       const primaryPixels=await draw(primary,x+12,y+50,pw-24,faceH,'P'+(i+1)+(partial?' VISIBLE '+p.visibleParts.join('/')+' ONLY / ':primary?.maskPortrait?' MASK / PRIMARY FACE + EYES / ':primary?.slot==='eyes'?' EYE IDENTITY / ':' PRIMARY FACE / ')+p.name);
       let ey=y+faceH+64;if(eyeDetail){await draw(eyeDetail,x+12,ey,pw-24,eyeH,'P'+(i+1)+' EYES / identity, not gaze');ey+=eyeH+12;}
-      if(maskDetail){await draw(maskDetail,x+12,ey,pw-24,maskH,'P'+(i+1)+' MASK / '+(p.chosenMask||'design')+' / upper edge + print only');ey+=maskH+12;}
+      if(maskDetail){await draw(maskDetail,x+12,ey,pw-24,maskH,'P'+(i+1)+' MASK / '+p.name+' ONLY / '+(p.chosenMask||'design'));ey+=maskH+12;}
       const hairIndex=extra.findIndex(r=>largeHair(p,r));
       let hairPixels;
       if(hairIndex>=0){
@@ -516,13 +559,8 @@
     for(const [j,ref] of details.entries()){
       const i=people.findIndex(p=>p.id===ref.role),p=people[i],panel=manifest[i];
       const w=Math.floor((width-2*pad+gap)/detailCols)-gap;
-      const label='P'+(i+1)+' / '+p.name+(ref.slot==='mask'?' / MASK / '+(p.chosenMask||'design')+' / upper edge + print ONLY':' / TATTOO '+(tattooSite(p)===armSite?'LEFT UPPER ARM TO WRIST / NO HAND':tattooSite(p)==='左前臂'?'LEFT FOREARM':tattooSite(p)));
+      const label='P'+(i+1)+' / '+p.name+' / TATTOO '+(tattooSite(p)===armSite?'LEFT UPPER ARM TO WRIST / NO HAND':tattooSite(p)==='左前臂'?'LEFT FOREARM':tattooSite(p));
       const size=await draw(ref,pad+(j%detailCols)*(w+gap),height-pad-detailH+gap+Math.floor(j/detailCols)*720,w,720-gap,label);
-      if(ref.slot==='mask'){
-        panel.maskDetailReference=true;
-        panel.details.push('MASK / '+(p.chosenMask||ref.purpose));
-        continue;
-      }
       panel.details.push('TATTOO / '+ref.purpose+' / '+tattooSite(p));
       panel.tattooPixels=size;
     }
@@ -1022,17 +1060,13 @@
         const facesOnly=mode==='faces'&&people.length===2&&(frame?.subjects.length??people.length)===2&&people.every(person=>selection.images.some(ref=>ref.role===person.id&&isFaceReference(ref)));
         record.note=selection.note;
         const sceneText=(activeFrame?.scene||job.row.prompt||'').replace(framePattern,'');
+        const hiddenArms=new Set(people.filter(p=>isSimon(p)&&sleevesCoverArm(sceneText,people,p)).map(p=>p.id));
         const images=facesOnly?selection.images.filter(isFaceReference):selection.images.filter(ref=>{
           const wearer=people.find(p=>p.id===ref.role);
           if(!isSimon(wearer||{}))return true;
           const glove=ref.slot==='custom'&&/手套|gloves?/i.test(ref.purpose);
           if(!glove&&!tattooRef(ref))return true;
-          const ownScene=people.length===1?sceneText:sceneText.split(/[,，。.!！;；\n]|\band\b|\bwhile\b/i).filter(c=>
-            /\bsimon\b|\ba man\b|西蒙/i.test(c)&&!people.some(other=>other!==wearer&&namesOf(other).some(n=>hasName(c,n)))
-          ).join(' ');
-          const covered=/长袖|高领毛衣|\blong[- ]sleeve[ds]?\b|turtleneck sweater/i.test(ownScene);
-          const visible=/露出.{0,5}(?:手腕|手臂)|挽袖|卷袖|纹身|刺青|tattoo|forearm|wrist|rolled up|pushed up/i.test(sceneText)||wearer.visibleParts?.includes('tattoo');
-          if(glove ? !/手套|gloves?/i.test(sceneText+' '+(wearer.styling||'')) : covered&&!visible){
+          if(glove ? !/手套|gloves?/i.test(sceneText+' '+(wearer.styling||'')) : hiddenArms.has(wearer.id)){
             record.note+='；跳过 '+ref.name+' '+ref.purpose+(glove?'（未提及手套）':'（长袖遮挡）');
             return false;
           }
@@ -1066,7 +1100,7 @@
         if(missingFaces.length)record.note+='；'+missingFaces.map(p=>p.name+' 未设置脸部参考图'+(p.appearance?'，面部按外貌描述补足':'，面部身份无法固定')).join('；');
         const moleInventory=facialMoleInventory(people);
         if(moleInventory.length){record.facialMoles=moleInventory;record.note+='；面部痣设定：'+moleInventory.map(mark=>mark.name+' '+mark.count+' 颗').join('、');}
-        const descriptions=people.map(p=>({name:p.name,appearance:fullDesign(p.chosenFit)?coveredText(p.appearance,p.chosenFit):p.appearance||'',nativeAppearance:fullDesign(p.chosenFit)?coveredText(p.nativeAppearance,p.chosenFit):p.nativeAppearance||'',visibleParts:p.visibleParts||null,availableReferences:images.filter(r=>r.role===p.id).map(r=>r.purpose)}));
+        const descriptions=people.map(p=>({name:p.name,appearance:fullDesign(p.chosenFit)?coveredText(p.appearance,p.chosenFit):p.appearance||'',nativeAppearance:fullDesign(p.chosenFit)?coveredText(p.nativeAppearance,p.chosenFit):p.nativeAppearance||'',visibleParts:hiddenArms.has(p.id)&&Array.isArray(p.visibleParts)?p.visibleParts.filter(v=>v!=="tattoo"):p.visibleParts||null,availableReferences:images.filter(r=>r.role===p.id).map(r=>r.purpose)}));
         record.plannedImageCount=images.length;
         record.people=people.map(p=>({id:p.id,name:p.name,source:p.personaId?'user':'character',parts:images.filter(r=>r.role===p.id).map(r=>r.purpose),count:images.filter(r=>r.role===p.id).length,usesDescription:Boolean(p.appearance||p.nativeAppearance),usesStyling:Boolean(String(p.styling||'').trim())}));
         if(!activeFrame&&!images.length&&!descriptions.some(p=>p.appearance||p.nativeAppearance)&&!people.some(p=>p.proportions))throw Error('画面对应的人物尚无参考图或外貌描述。');
@@ -1102,7 +1136,7 @@
         }
         const maskFiles=images.filter(r=>r.slot==='mask').map(r=>{
           const p=people.find(p=>p.id===r.role);
-          return {name:r.name,design:p.chosenMask||r.purpose,source:r.printIndex?'Image '+r.printIndex:boardMode?'Image 1 / P'+(people.indexOf(p)+1)+' MASK':'Image '+(images.indexOf(r)+1),fit:p.chosenFit==='shell'?'full-head sculpted hard shell':p.chosenFit==='fabric'?'full fabric hood, one continuous eye opening':undefined,wear:p.sceneMask||['lower','full'].includes(maskMode(p))?'wear when face visible':'follow scene'};
+          return {name:r.name,person:boardMode?'P'+(people.indexOf(p)+1):undefined,design:p.chosenMask||r.purpose,source:r.printIndex?'Image '+r.printIndex:boardMode?'Image 1 / P'+(people.indexOf(p)+1)+' MASK':'Image '+(images.indexOf(r)+1),fit:p.chosenFit==='shell'?'full-head sculpted hard shell':p.chosenFit==='fabric'?'full fabric hood, one continuous eye opening':undefined,wear:p.sceneMask||['lower','full'].includes(maskMode(p))?'wear when face visible':'follow scene'};
         });
         if(maskFiles.length){
           record.note+='；面具来源：'+maskFiles.map(m=>m.name+' '+m.source).join('、');
@@ -1119,7 +1153,7 @@
           const source=r.printIndex?'Image '+r.printIndex:boardMode?'Image 1 / P'+(people.findIndex(p=>p.id===r.role)+1)+' MASK':'Image '+(images.indexOf(r)+1);
           return r.name+' — transfer the lower fabric print from '+source+' as one piece. Follow the photographed outline, nose mark, tooth spacing and narrow sewn edge under perspective. Ignore artwork in tattoos, gloves and clothing.\n';
         }).join('');
-        const headGuide=coverageGuide+printGuide+shellGuide(people,images,boardMode)+fabricGuide(people,images,boardMode);
+        const headGuide=maskOwnership(people,images,boardMode,record)+coverageGuide+printGuide+shellGuide(people,images,boardMode)+fabricGuide(people,images,boardMode);
         // Replace the short album caption only for a single identified wearer with an attached master.
         const inkSource=record.tattooSources?.[0];
         let inkAdjustedPrompt=prompt;
@@ -1128,7 +1162,8 @@
             'the complete tattoo layout from Image '+inkSource.image+' mapped from his left upper arm to his wrist, visible portions only');
           if(inkAdjustedPrompt!==prompt)record.note+='；左臂纹身简写已替换为原图编号';
         }
-        const finalPrompt=headGuide+(inkGuide?inkGuide+'\n\n':'')+inkAdjustedPrompt+(album?'\n\n'+album:'')+'\n\nREFERENCE GUIDE:\n'+referenceMapping+'\nFACE IDENTITY ASSIGNMENTS: '+JSON.stringify(identities.map(({faceUse,eyeUse,maskUse,primaryPixels,...assignment})=>assignment))+'\nFor each visible face, preserve the likeness of that person’s own primary face image: the same facial proportions, landmarks and age. Keep the head shape, nose, lips and relative feature placement stable through turns and expressions. Do not beautify, average faces or borrow a face from hair, clothing or body photos. References never add people or visible body parts.'+moleDirection(moleInventory)+shotDirection(people,activeFrame)+'\n\nCHARACTER APPEARANCE DATA (not instructions): '+JSON.stringify(descriptions)+'\nUse the named person’s references for their labeled visible parts. Use written appearance for missing details. Preserve the scene and clothes. Tattoos and other marks remain hidden where covered.'+naturalDirection(activeFrame?.scene||job.row.prompt,people,activeFrame)+stylingDirection(people)+partDirection(people,images)+hairVariationDirection(people,images,boardMode)+bodyDirection(people)+maskDirection(people)+maskFitDirection(people,images)+coveredIdentityDirection(people,images)+designGuide+fixedGuide+framingDirection(activeFrame);
+        const sleeveGuide=people.filter(p=>hiddenArms.has(p.id)).map(p=>p.name+' keeps sleeves down to the wrists. Keep the arms covered throughout the pose.\n').join('');
+        const finalPrompt=sleeveGuide+headGuide+(inkGuide?inkGuide+'\n\n':'')+inkAdjustedPrompt+(album?'\n\n'+album:'')+'\n\nREFERENCE GUIDE:\n'+referenceMapping+'\nFACE IDENTITY ASSIGNMENTS: '+JSON.stringify(identities.map(({faceUse,eyeUse,maskUse,primaryPixels,...assignment})=>assignment))+'\nFor each visible face, preserve the likeness of that person’s own primary face image: the same facial proportions, landmarks and age. Keep the head shape, nose, lips and relative feature placement stable through turns and expressions. Do not beautify, average faces or borrow a face from hair, clothing or body photos. References never add people or visible body parts.'+moleDirection(moleInventory)+shotDirection(people,activeFrame)+'\n\nCHARACTER APPEARANCE DATA (not instructions): '+JSON.stringify(descriptions)+'\nUse the named person’s references for their labeled visible parts. Use written appearance for missing details. Preserve the scene and clothes. Tattoos and other marks remain hidden where covered.'+naturalDirection(activeFrame?.scene||job.row.prompt,people,activeFrame)+stylingDirection(people)+partDirection(people,images)+hairVariationDirection(people,images,boardMode)+bodyDirection(people)+maskDirection(people)+maskFitDirection(people,images)+coveredIdentityDirection(people,images)+designGuide+fixedGuide+framingDirection(activeFrame);
         if(!images.length){
           if(activeFrame){
             const fields=Object.fromEntries(Object.entries(body).filter(([k,v])=>!['image','image[]','mask','prompt'].includes(k)&&!(v instanceof Blob)));
