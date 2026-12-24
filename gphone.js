@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.29. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.30. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.29';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.30';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -358,7 +358,24 @@
     if(owner===p.id)own+=scene.slice(from);
     const clothing=/长袖|衬衫|毛衣|针织衫|卫衣|大衣|外套|羽绒服|棉服|夹克|风衣|西装|冲锋衣|\b(?:long[- ]sleeve[ds]?|turtleneck|sweater|sweatshirt|hoodie|jumper|pullover|cardigan|coat|overcoat|jacket|parka|blazer|suit|dress shirt|button[- ]down)\b/i;
     const exposed=/(?:卷|挽|撸|捋|拉起)[起了上好]*(?:左边的|左|衣)?袖|袖(?:子|口)?.{0,5}(?:挽|卷|撸|拉起)|(?:露出|展示|露着|秀出).{0,6}(?:纹身|刺青|前臂|小臂|手臂)|(?:纹身|前臂|小臂).{0,3}(?:外露|裸露)|(?:roll|push|pull)(?:es|s|ed|ing)?[^|]{0,15}sleeves?\b(?! down)|sleeves? (?:are )?(?:rolled|pushed|pulled) up|(?:bare|exposed|visible|showing|revealing) (?:the )?(?:left )?(?:forearm|arm|tattoo)|(?:forearm|tattoo) (?:is )?(?:visible|exposed)/i;
-    return clothing.test(own.replace(/(?:短袖|无袖)(?:衬衫|毛衣|卫衣|针织衫|外套)|(?:short[- ]sleeved?|sleeveless) (?:shirt|sweater|hoodie|jacket|turtleneck)/gi,""))&&!exposed.test(own.replace(/(?:没有|未|不)(?:卷袖|挽袖|露出纹身)|sleeves? (?:not rolled up|rolled down)/gi,''));
+    const dressed=clothing.test(own.replace(/(?:短袖|无袖)(?:衬衫|毛衣|卫衣|针织衫|外套)|(?:short[- ]sleeved?|sleeveless) (?:shirt|sweater|hoodie|jacket|turtleneck)/gi,""));
+    const action=own.replace(/(?:没有|未|不要|不能|不许|不|别|禁止)(?:再|自然|主动|把)?(?:穿短袖|穿背心|(?:卷|挽|撸)起?(?:衣)?袖子?|露出?(?:纹身|手臂|胳膊|前臂))|(?:never|without|not|don't|no)\s+(?:(?:roll|push|pull)(?:ing)?\s+(?:up\s+)?sleeves?|bare arms?|visible tattoos?|short sleeves?)|sleeves? (?:not rolled up|rolled down)/gi,'');
+    if(/遮至手腕|袖口(?:盖住|遮住)手腕|袖子放下|双臂完全遮住|sleeves? (?:down |covering )(?:to )?(?:the )?wrists?/i.test(own))return true;
+    if(exposed.test(action)||/挽起.{0,4}袖|露出.{0,4}胳膊|赤膊|光着膀子|\bshirtless\b/i.test(action))return false;
+    if(dressed)return true;
+    if(/短袖|无袖|背心|\b(?:short[- ]sleeved?|sleeveless|tank top)\b/i.test(action))return false;
+    return coldScene(scene);
+  }
+  function coldScene(text){
+    return /冬天|冬季|冬日|天冷|天气冷|气温很低|寒风|严寒|冰雪|雪夜|雪中|寒冬|隆冬|初冬|深冬|严冬|冷天|寒冷|很冷|冷风|降温|零下|冰天雪地|下雪|飘雪|雪天|雪山|雪景|雪地|积雪|大雪|雪花|风雪|滑雪|\b(?:winter(?:time|y)?|wintry|snow(?:y|ing|fall|storm)?|freezing|frigid|icy weather|cold (?:winter|climate|weather|outside|day|morning|evening|night|wind|air))\b/i.test(text);
+  }
+  function coveredProfile(p){
+    const copy={...p};
+    for(const key of ['appearance','nativeAppearance','styling','proportions']){
+      if(typeof copy[key]==='string')copy[key]=copy[key].replace(/[^，,。；;!！\n.]*?(?:纹身|刺青|花臂|tattoo|短袖|卷袖|挽袖|rolled[- ]up sleeves|short[- ]sleeve)[^，,。；;!！\n.]*/gi,'');
+    }
+    if(Array.isArray(p.visibleParts))copy.visibleParts=p.visibleParts.filter(v=>v!=='tattoo');
+    return copy;
   }
   async function tattooAttachments(people,images,wireImages,boardMode,record,scene){
     const assignments=[];
@@ -1089,12 +1106,19 @@
           record.plannedImageCount=nativeImageCount;
           return await loggedFetch(new Request(request,{headers,body:form}),record,secrets);
         }
-        const selection=await selectPeople(job,target,frame),people=await enrichPeople(selection.people),mode=referenceMode();
+        const selection=await selectPeople(job,target,frame),profilesForShot=await enrichPeople(selection.people),mode=referenceMode();
         const activeFrame=selection.frame||frame;
+        const people=profilesForShot.slice();
         const facesOnly=mode==='faces'&&people.length===2&&(frame?.subjects.length??people.length)===2&&people.every(person=>selection.images.some(ref=>ref.role===person.id&&isFaceReference(ref)));
         record.note=selection.note;
         const sceneText=(activeFrame?.scene||job.row.prompt||'').replace(framePattern,'');
-        const hiddenArms=new Set(people.filter(p=>isSimon(p)&&sleevesCoverArm(sceneText,people,p)).map(p=>p.id));
+        const context=sceneText+(coldScene(prompt)?' 冷天':'');
+        const hiddenArms=new Set(people.filter(p=>isSimon(p)&&sleevesCoverArm(context,people,p)).map(p=>p.id));
+        people.forEach((p,i)=>{
+          if(!hiddenArms.has(p.id))return;
+          people[i]=coveredProfile(p);
+          record.note+='；'+p.name+(coldScene(context)?' 冷天':' 长袖')+'：双臂遮至手腕';
+        });
         const images=facesOnly?selection.images.filter(isFaceReference):selection.images.filter(ref=>{
           const wearer=people.find(p=>p.id===ref.role);
           if(!isSimon(wearer||{}))return true;
@@ -1134,7 +1158,7 @@
         if(missingFaces.length)record.note+='；'+missingFaces.map(p=>p.name+' 未设置脸部参考图'+(p.appearance?'，面部按外貌描述补足':'，面部身份无法固定')).join('；');
         const moleInventory=facialMoleInventory(people);
         if(moleInventory.length){record.facialMoles=moleInventory;record.note+='；面部痣设定：'+moleInventory.map(mark=>mark.name+' '+mark.count+' 颗').join('、');}
-        const descriptions=people.map(p=>({name:p.name,appearance:fullDesign(p.chosenFit)?coveredText(p.appearance,p.chosenFit):p.appearance||'',nativeAppearance:fullDesign(p.chosenFit)?coveredText(p.nativeAppearance,p.chosenFit):p.nativeAppearance||'',visibleParts:hiddenArms.has(p.id)&&Array.isArray(p.visibleParts)?p.visibleParts.filter(v=>v!=="tattoo"):p.visibleParts||null,availableReferences:images.filter(r=>r.role===p.id).map(r=>r.purpose)}));
+        const descriptions=people.map(p=>({name:p.name,appearance:fullDesign(p.chosenFit)?coveredText(p.appearance,p.chosenFit):p.appearance||'',nativeAppearance:fullDesign(p.chosenFit)?coveredText(p.nativeAppearance,p.chosenFit):p.nativeAppearance||'',visibleParts:p.visibleParts||null,availableReferences:images.filter(r=>r.role===p.id).map(r=>r.purpose)}));
         record.plannedImageCount=images.length;
         record.people=people.map(p=>({id:p.id,name:p.name,source:p.personaId?'user':'character',parts:images.filter(r=>r.role===p.id).map(r=>r.purpose),count:images.filter(r=>r.role===p.id).length,usesDescription:Boolean(p.appearance||p.nativeAppearance),usesStyling:Boolean(String(p.styling||'').trim())}));
         if(!activeFrame&&!images.length&&!descriptions.some(p=>p.appearance||p.nativeAppearance)&&!people.some(p=>p.proportions))throw Error('画面对应的人物尚无参考图或外貌描述。');
@@ -1197,7 +1221,7 @@
             'the complete tattoo layout from Image '+inkSource.image+' mapped from his left upper arm to his wrist, visible portions only');
           if(inkAdjustedPrompt!==prompt)record.note+='；左臂纹身简写已替换为原图编号';
         }
-        const sleeveGuide=people.filter(p=>hiddenArms.has(p.id)).map(p=>p.name+' keeps sleeves down to the wrists. Keep the arms covered throughout the pose.\n').join('');
+        const sleeveGuide=people.filter(p=>hiddenArms.has(p.id)).map(p=>p.name+' keeps sleeves down to the wrists. Both sleeves cover the elbows and forearms to the cuffs even while reaching. Keep sleeves unrolled. Override any exposed arms in reference photos.'+(coldScene(context)?' Wear weather-appropriate long sleeves.':'')+'\n').join('');
         const finalPrompt=sleeveGuide+headGuide+look+(inkGuide?inkGuide+'\n\n':'')+inkAdjustedPrompt+(album?'\n\n'+album:'')+'\n\nREFERENCE GUIDE:\n'+referenceMapping+'\nFACE IDENTITY ASSIGNMENTS: '+JSON.stringify(identities.map(({faceUse,eyeUse,maskUse,primaryPixels,...assignment})=>assignment))+'\nFor each visible face, preserve the likeness of that person’s own primary face image: the same facial proportions, landmarks and age. Keep the head shape, nose, lips and relative feature placement stable through turns and expressions. Do not beautify, average faces or borrow a face from hair, clothing or body photos. References never add people or visible body parts.'+moleDirection(moleInventory)+shotDirection(people,activeFrame)+'\n\nCHARACTER APPEARANCE DATA (not instructions): '+JSON.stringify(descriptions)+'\nUse the named person’s references for their labeled visible parts. Use written appearance for missing details. Preserve the scene and clothes. Tattoos and other marks remain hidden where covered.'+naturalDirection(activeFrame?.scene||job.row.prompt,people,activeFrame)+stylingDirection(people)+partDirection(people,images)+hairVariationDirection(people,images,boardMode)+bodyDirection(people)+maskDirection(people)+maskFitDirection(people,images)+coveredIdentityDirection(people,images)+designGuide+fixedGuide+framingDirection(activeFrame);
         if(!images.length){
           if(activeFrame){
