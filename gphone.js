@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.30. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.31. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.30';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.31';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -258,6 +258,18 @@
       if(/脸|五官|face|lips?/i.test(r.purpose))return face;
       return body||parts.includes('clothes');
     });
+  }
+  const mirrorShot=/\bmirror[- ]selfie\b|\bselfie in (?:a |the )?mirror\b|对镜自拍|镜中自拍|对着镜子自拍/i;
+  const timedShot=/\b(?:self[- ]timer|timer shot|tripod|propped[- ]up phone|phone on a stand)\b|定时自拍|定时拍摄|手机支架|三脚架/i;
+  function cameraGuide(frame){
+    if(!frame)return '';
+    if(frame.view==='mirror')return 'Mirror view: respect the reflected camera position. The device and gripping hand may appear in the reflection. Keep one consistent reflection per person.';
+    if(frame.view==='first-person')return 'Rear camera POV: show what the photographer sees from behind the lens. Only requested parts of the photographer enter the frame.';
+    if(timedShot.test(frame.scene))return 'Fixed camera: compose from the actual support height and distance. Both hands are free. Keep the capturing device outside its own frame.';
+    if(frame.view==='external')return 'External shot: use the stated observer position. A phone in the scene may be visible as a prop.';
+    if(frame.view!=='selfie')return '';
+    const group=frame.subjects?.length>1;
+    return 'Direct '+(group?'group ':'')+'selfie captured by '+(frame.owner||'the selfie taker')+' at arm’s length. The image IS the view from the capturing lens. The device and gripping hand are behind that lens and out of frame. The holding arm leads toward the lens and may be cropped. Only the owner’s free hand can hold props. Screen-directed gaze falls just beside the lens. Preserve the requested tilt, crop and motion.'+(group?' Keep all requested participants in this same close perspective, at natural distances.':'');
   }
   function framingDirection(frame){
     const rule='CAMERA AND LIMB OWNERSHIP: preserve the people and actions requested in the written scene. References supply identity and details; they neither add people nor remove a requested subject. Choose one coherent camera viewpoint from the scene instead of defaulting every image to first-person. Every visible hand and arm belongs to a scene participant with a plausible shoulder-elbow-wrist connection, even when partly cropped. Keep natural occlusion and the requested crop. An external camera is not an extra person whose hands should appear. In an explicitly first-person view the camera owner remains behind the camera, with only requested visible parts or an explicitly requested reflection, never another full copy seated across the table. Selfies, mirror images and external portraits may show the named person normally. Preserve expressly requested additional participants instead of imposing a two-person limit.';
@@ -686,7 +698,7 @@
     if(solo&&['male','female'].includes(target))cast=(await selectPeople(job,target,null)).people;
     const partial=/\b(?:hands?[- ]only|only (?:his |her |their )?hands?|close[- ]up of (?:his |her |their )?hands?)\b|只露手|仅(?:拍|露)手|手部特写/i.test(scene);
     const omittedOwner=!camera&&parsed?.view==='first-person'&&!partial&&cast.some(p=>namesOf(p).some(n=>n.toLocaleLowerCase()===String(parsed.owner||'').toLocaleLowerCase())&&!parsed.subjects.some(s=>namesOf(p).some(n=>n.toLocaleLowerCase()===s.name.toLocaleLowerCase())));
-    const view=camera?.view||(omittedOwner?'external':parsed?.view||'external');
+    const view=mirrorShot.test(scene)||(parsed?.view==='mirror'&&camera?.view==='selfie')?'mirror':camera?.view||(omittedOwner?'external':parsed?.view||'external');
     const conflict=Boolean(camera?.conflict||camera&&parsed&&parsed.view!==view||omittedOwner);
     const defaults=partial?['hands']:['scene'];
     let subjects=parsed&&!conflict&&!solo?[...(parsed.subjects||[])]:[];
@@ -695,7 +707,7 @@
     const primary=subjects.length===1?subjects[0].name:'';
     const normalized=camera?unifyCameraText(scene,view,primary):scene;
     const frame=subjects.length?{view,owner:view==='selfie'||view==='first-person'?(parsed?.owner||''):'',subjects,scene:normalized,source:'scene-camera'}:parsed?{...parsed,view,scene:normalized}:null;
-    return {frame,scene:normalized,preferredView:camera?view:undefined,primary,note:(selectionNote?selectionNote+'；':'')+(camera?'已按正文的'+(view==='selfie'?'自拍':'第三人称')+'要求统一相机视角；出镜人物按正文保留':'按画面正文保留出镜人物；辅助说明不作为删人指令')};
+    return {frame,scene:normalized,preferredView:camera?view:undefined,primary,note:(selectionNote?selectionNote+'；':'')+(camera?'已按正文的'+(view==='selfie'?'自拍':view==='mirror'?'镜中':'第三人称')+'要求统一相机视角；出镜人物按正文保留':'按画面正文保留出镜人物；辅助说明不作为删人指令')};
   }
   async function selectPeople(job,target,frame){
     const scene=job.row.prompt;
@@ -1164,6 +1176,15 @@
         if(!activeFrame&&!images.length&&!descriptions.some(p=>p.appearance||p.nativeAppearance)&&!people.some(p=>p.proportions))throw Error('画面对应的人物尚无参考图或外貌描述。');
         prompt=prompt.replace(/\[RRP:(male|female|both|none)\]/gi,'').trim();
         prompt=reconcileMaskText(prompt,people,images);
+        const cameraRule=cameraGuide(activeFrame);
+        if(cameraRule){
+          if(activeFrame.view==='selfie'&&!timedShot.test(activeFrame.scene)){
+            prompt=prompt.replace(/\bphone held (hastily )?at chest level/gi,'lens at chest level')
+              .replace(/\blooking down at (?:the |his |her )?(?:phone )?screen\b/gi,'looking down just beside the lens');
+          }
+          prompt=cameraRule+'\n\n'+prompt;
+          record.note+='；镜头：'+cameraRule.split(':')[0].split(' captured by')[0];
+        }
         const mapping=images.map((r,i)=>'Image '+(i+1)+': '+r.name+' — '+(r.maskPortrait?'complete masked head, eye identity and mask geometry':isFaceReference(r)?'primary face identity':r.purpose)+'.').join('\n');
         let wireImages=images.map(r=>({image:r.image,filename:imageFilename(r)}));
         let referenceMapping=mapping;
@@ -1498,7 +1519,7 @@
     const featureGuide=(library.length||p?.enabled)?'【外貌特征合并】同一个人在设定、场景和参考图里提到的同一颗痣、疤痕或纹身只算一处，重复提及不增加数量。生图正文不必复述人物资料里的痣。若必须写，沿用该人物已有的总数和位置，不加新痣；保留本来就有的多颗痣和雀斑。没有对应参考图时按外貌文字的数量和位置。转头或遮挡后看不见的痣留在原位，不移到另一边。':'';
     const styleGuide=(library.length||p?.enabled)?'【个人造型】有发型图时发色和发型以本人发型图为准，忽略脸图、服装图和原人设中的旧发色。仅剧情明确染发、剪发或换造型时改变相应特征。styling 是用户为对应人物保存的发型、发色、面罩范围或服饰要求。仅对该人物实际可见的部位使用；五官和年龄保留本人参考。明确的造型要求优先于参考照片里附带的头套、面罩范围和旧发型，不把半脸面罩变成全头头套，也不把这一人的造型套给其他人。造型要求不增加出镜人物或露出原本画外的头部；没有填写的造型仍按剧情和对应参考。':'';
     const anatomyGuide=(library.length||p?.enabled)?'【人物外貌】tattooSite 指纹身在本人身体上的位置，按人物自身左右，只描述露出的部分。沿用出镜者已有的身高、体型和个人造型。仅描述画面可见部位，面罩覆盖范围遵循该人物的设置。':'';
-    const frameGuide=(library.length||p?.enabled)?'【相机与出镜数据】按当前剧情或用户指定的拍摄方式写完整画面，不默认使用第一人称。人物照片、报备自拍和外部合照都可正常展示人物；剧情明确从某人眼中看场景时才使用第一人称。整段相机描述保持一致，不能开头写第三视角，后文仍写 first-person perspective。每张图片提示词末尾附辅助数据，格式为 [[GPHONE_FRAME:{"view":"external","owner":"","subjects":[{"name":"实际出镜者准确姓名","parts":["scene"]}]}]]。view 为 external（外部镜头）、first-person（第一人称）、selfie（自拍）或 mirror（镜中）；owner 是第一人称或自拍的持机人，其余可为空。subjects 和正文所写的出镜人物一致，不因省略辅助条目而删去正文要求的人物。普通人物照可用 scene，由剧情决定裁剪；只有明确局部特写或第一人称局部时才限定 face、eyes、body、hands、hair、tattoo、mask、clothes 等可见部位。未出镜的摄影者只记在 owner，不当成画面主体；每只可见的手属于具体出镜者，外部拍摄不额外添加摄影者的手。自拍、合照、镜中和第一人称各按自身构图处理，不把某一视角的规则套到所有照片。这份辅助数据只放图片提示词，不写进聊天正文，不额外调用生图。':'';
+    const frameGuide=(library.length||p?.enabled)?'【相机与出镜数据】按当前剧情或用户指定的拍摄方式写完整画面，不默认使用第一人称。人物照片、报备自拍和外部合照都可正常展示人物；剧情明确从某人眼中看场景时才使用第一人称。普通自拍描述前置镜头高度、倾角和朝镜头附近的视线，持机手和拍摄设备在镜头后，只有空闲手能拿道具。双人自拍明确谁持机。对镜自拍用 mirror，可在镜中看到手机；支架或定时拍摄用 external 并注明机位。整段相机描述保持一致，不能开头写第三视角，后文仍写 first-person perspective。每张图片提示词末尾附辅助数据，格式为 [[GPHONE_FRAME:{"view":"external","owner":"","subjects":[{"name":"实际出镜者准确姓名","parts":["scene"]}]}]]。view 为 external（外部镜头）、first-person（第一人称）、selfie（自拍）或 mirror（镜中）；owner 是第一人称或自拍的持机人，其余可为空。subjects 和正文所写的出镜人物一致，不因省略辅助条目而删去正文要求的人物。普通人物照可用 scene，由剧情决定裁剪；只有明确局部特写或第一人称局部时才限定 face、eyes、body、hands、hair、tattoo、mask、clothes 等可见部位。未出镜的摄影者只记在 owner，不当成画面主体；每只可见的手属于具体出镜者，外部拍摄不额外添加摄影者的手。自拍、合照、镜中和第一人称各按自身构图处理，不把某一视角的规则套到所有照片。这份辅助数据只放图片提示词，不写进聊天正文，不额外调用生图。':'';
     let bindingGuide='';
     if(cid&&library.length){const b=await conversationBinding(cid);if(!b.group)bindingGuide='当前会话身份数据：'+JSON.stringify({character:b.character?.name||'',user:b.user?.name||''})+'。双人画面必须写出双方完整姓名；不可只写 user 姓名，把另一人简写成 a man。单人照片只写真正出镜者，不能把照片发送者加入画面。';}
     const albumGuide=(library.length||p?.enabled)?'【线下相册】选这一幕最有辨识度的一个动作或反应来拍，写清镜头与当时的人和环境有什么关系。连续几张没指定构图时，在环境照、动作中景、局部细节等合适取景中变化，避免不同事件都写成低头侧脸半身照。用户指定的视角、构图和动作照写。人物的发色、发型和面罩按设定与当时剧情，构图变化不改人物身份。这个要求只用于线下相册图片提示词。':'';
