@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.31. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.32. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.31';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.32';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -379,7 +379,7 @@
     return coldScene(scene);
   }
   function coldScene(text){
-    return /冬天|冬季|冬日|天冷|天气冷|气温很低|寒风|严寒|冰雪|雪夜|雪中|寒冬|隆冬|初冬|深冬|严冬|冷天|寒冷|很冷|冷风|降温|零下|冰天雪地|下雪|飘雪|雪天|雪山|雪景|雪地|积雪|大雪|雪花|风雪|滑雪|\b(?:winter(?:time|y)?|wintry|snow(?:y|ing|fall|storm)?|freezing|frigid|icy weather|cold (?:winter|climate|weather|outside|day|morning|evening|night|wind|air))\b/i.test(text);
+    return /霜冻|薄霜|结霜|结冰|冬天|冬季|冬日|天冷|天气冷|气温很低|寒风|严寒|冰雪|雪夜|雪中|寒冬|隆冬|初冬|深冬|严冬|冷天|寒冷|很冷|冷风|降温|零下|冰天雪地|下雪|飘雪|雪天|雪山|雪景|雪地|积雪|大雪|雪花|风雪|滑雪|\b(?:winter(?:time|y)?|wintry|snow(?:y|ing|fall|storm)?|frost(?:ed|y)?|freezing|frigid|icy weather|cold (?:winter|climate|weather|outside|day|morning|evening|night|wind|air))\b/i.test(text);
   }
   function coveredProfile(p){
     const copy={...p};
@@ -527,9 +527,21 @@
     return '\n\nFor each visible face, keep eye anatomy and iris color. Release the reference stare, lid opening and expression. Follow the current action and emotional beat. For open eyes, focus both eyes on the same intended target at its actual distance, letting the head turn naturally with the gaze. Convey subtle reactions through relaxed or engaged lids, eye corners and visible brows, even under a mask. Respect closed eyes, occlusion and requested camera contact. Preserve the requested visual style.';
   }
   // Offer one composition only when an offline photo leaves the framing open.
+  const periodScene=/\b(?:medieval|middle ages|victorian era|ancient (?:rome|greece|china)|regency era|historical AU|period costume)\b|中世纪|古代背景|古风剧情|古装|维多利亚时代|民国时期/i;
   function albumDirection(job,scene,people,frame){
-    if(job.source!=='offline'||!people.length)return '';
-    const guidance='ALBUM PHOTO: Let the current action determine the composition, head angle, gaze and expression. Capture a moment in the action or reaction rather than defaulting to a posed portrait or a lowered gaze. Keep the requested view, crop, mood, pose, participants and lighting. Reference photos supply identity and labeled details only; their pose, framing, background and incidental accessories do not carry over. Keep each subject’s own hair color and cut. Use a subject’s requested or saved face covering and keep its design consistent; do not infer a different mask from a face or hair reference.';
+    if(job.source!=='offline'&&!job.diary)return '';
+    if(!people.length)return job.diary?'Diary detail: preserve the observed setting and available light, with no added people.':'';
+    let guidance='ALBUM PHOTO: Let the current action determine the composition, head angle, gaze and expression. Capture a moment in the action or reaction rather than defaulting to a posed portrait or a lowered gaze. Keep the requested view, crop, mood, pose, participants and lighting. Reference photos supply identity and labeled details only; their pose, framing, background and incidental accessories do not carry over. Keep each subject’s own hair color and cut. Use a subject’s requested or saved face covering and keep its design consistent; do not infer a different mask from a face or hair reference.';
+    const direct=(frame?.view||sourceCamera(scene)?.view)==='selfie'&&!timedShot.test(scene)&&!mirrorShot.test(scene);
+    guidance+=' Frame the detail that prompted the shot. Keep natural occlusions and the requested crop. During a quick movement, show a short directional smear on the moving edge while a still detail stays legible. Let quiet moments stay still.';
+    if(direct)guidance+=' Let the phone turn toward what the taker is sharing. When framing is open, allow a close partial face at the edge and leave room for the action beyond. Keep the actual subject readable.';
+    if(people.length>1)guidance+=' Preserve each person’s own timing and attention. Unless posing together, let someone continue their activity while another reacts. Keep natural depth and overlap without lining everyone up.';
+    if(periodScene.test(scene))guidance+=' Wardrobe follows the story era: use the described period garments, materials and cuts. Ignore modern clothing. Preserve each saved face, hairstyle, hair color and mask even if the scene suggests different hair. Do not turn anyone toward the camera to show identity details.';
+    if(/\b(?:walking|mid-stride|striding)\b|走着|行走|迈步/i.test(scene)){
+      guidance+=' Catch weight shifting mid-step, fabric trailing the movement and relaxed shoulders. Allow directional softness at moving edges.';
+      if(people.length>1)guidance+=' Offset their strides naturally. If holding hands, let their linked arms swing with the difference in pace.';
+      if(/elongated shadows|long shadows|长影/i.test(scene)&&!/close[- ]?up|waist[- ]up|特写|半身/i.test(scene))guidance+=' Leave space for feet and shadows across the ground.';
+    }
     const specifiedShot=/\b(?:close[- ]?ups?|(?:wide|medium|long|tight|full[- ]body|waist[- ]up|chest[- ]up|shoulder[- ]up) (?:shots?|framing|portraits?)|full[- ]length|waist[- ]up|chest[- ]up|shoulder[- ]up|head[- ]and[- ]shoulders|crop(?:ped)?|over[- ]the[- ]shoulder|low[- ]angle|high[- ]angle|eye[- ]level|overhead|profile|three[- ]quarter|portrait)\b|特写|近景|中景|远景|全景|半身|全身|胸像|侧面|侧脸|俯拍|仰拍|平视|过肩|从背后/.test(scene.toLowerCase());
     const view=frame?.view||sourceCamera(scene)?.view||'external';
     const partial=people.some(p=>p.visibleParts&&!p.visibleParts.includes('scene'));
@@ -684,12 +696,15 @@
     const parsed=framePlan(job.row.prompt),scene=parsed?.scene||job.row.prompt.replace(framePattern,'').trim(),camera=sourceCamera(scene);
     const candidates=[...entities().filter(p=>p.enabled)];
     if(job.profile?.enabled)for(const role of ['male','female']){const p=job.profile[role];if(p?.name&&mentionsLegacyName(scene,p.name,candidates)&&!candidates.some(c=>namesOf(c).some(n=>n.toLocaleLowerCase()===p.name.toLocaleLowerCase())))candidates.push({...p,id:role,name:p.name});}
-    if(camera?.view==='first-person'||!camera&&parsed?.view==='first-person'){
+    const rearCredit=(job.source==='offline'||job.diary)&&/\b(?:rear|back)[- ](?:facing[- ]?)?camera\b|后置镜头|后置摄像头/i.test(scene)
+      &&!mirrorShot.test(scene)&&!timedShot.test(scene)&&camera?.view!=='selfie'&&parsed?.view!=='mirror'&&parsed?.view!=='selfie';
+    if(rearCredit||camera?.view==='first-person'||!camera&&parsed?.view==='first-person'){
       const attributed=await attributedPOV(job,target,scene,parsed,candidates);
       if(attributed)return attributed;
       if(camera?.view==='first-person')return {frame:parsed,scene,note:''};
     }
-    let cast=candidates.filter(p=>namesOf(p).some(n=>hasName(scene,n))).filter(p=>!namesOf(p).some(n=>{const name=n.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');return new RegExp('(?:photographed|taken|shot)\\s+by\\s+'+name+'(?:\\b|$)|(?:摄影者|拍摄者|由)\\s*'+name,'i').test(scene);}));
+    const includeTaker=(job.source==='offline'||job.diary)&&(camera?.view==='selfie'||parsed?.view==='selfie'||parsed?.view==='mirror'||timedShot.test(scene));
+    let cast=candidates.filter(p=>namesOf(p).some(n=>hasName(scene,n))).filter(p=>includeTaker||!namesOf(p).some(n=>{const name=n.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');return new RegExp('(?:photographed|taken|shot)\\s+by\\s+'+name+'(?:\\b|$)|(?:摄影者|拍摄者|由)\\s*'+name,'i').test(scene);}));
     if(!camera&&!parsed)return {frame:null,scene,note:''};
     const both=target==='both'||pairCue(scene)||cast.length>1;
     let selectionNote='';
@@ -1070,6 +1085,14 @@
     const bytes = Uint8Array.from(atob(match[2]), c => c.charCodeAt(0));
     return new Blob([bytes], {type:'image/' + match[1]});
   }
+  function diaryFrame(prompt){
+    if(typeof prompt!=='string'||!prompt.includes('GPHONE_FRAME'))return null;
+    const markers=[...prompt.matchAll(framePattern)];
+    try{
+      if(markers.length===1&&JSON.parse(markers[0][1]).diary===true)return framePlan(prompt);
+    }catch{}
+    return null;
+  }
   async function intercept(input, init) {
     const url = new URL(typeof input === 'string' || input instanceof URL ? String(input) : input.url, location.href);
     if (stopped || !/\/images\/(generations|edits)\/?$/.test(url.pathname)) return originalFetch.call(window, input, init);
@@ -1084,6 +1107,20 @@
     const auth=request.headers.get('authorization')||'';
     const secrets=[auth,auth.replace(/^Bearer\s+/i,''),...Object.entries(body).filter(([k,v])=>typeof v==='string'&&/key|token|secret|password/i.test(k)).map(([,v])=>v),...[...url.searchParams.entries()].filter(([k])=>/key|token|secret|password/i.test(k)).map(([,v])=>v)];
     let job,selectionError;try{job=pending(body.prompt);}catch(e){selectionError=e;}
+    const diary=diaryFrame(body.prompt);
+    if(diary&&job)job.diary=true;
+    if(diary&&!job&&!selectionError){
+      // A standalone diary has no verified conversation binding. Keep the host's own attachments.
+      const scene=diary.scene.replace(/\[RRP:(male|female|both|none)\]/gi,'').trim();
+      const guide=albumDirection({diary:true,row:{}},scene,diary.subjects,diary);
+      const prompt=[cameraGuide(diary),scene,guide].filter(Boolean).join('\n\n');
+      const headers=new Headers(request.headers);
+      headers.delete('content-length');
+      let payload;
+      if(type.includes('application/json'))payload=JSON.stringify({...body,prompt});
+      else{payload=await request.clone().formData();payload.set('prompt',prompt);headers.delete('content-type');}
+      return originalFetch.call(window,new Request(request,{headers,body:payload}));
+    }
     // Roche can reuse an album row when the user edits or regenerates a photo.
     // Only identical in-flight requests share a response.
     const key=job?JSON.stringify([job.source,job.conversationId,job.nativeId,url.origin,url.pathname,body.model,body.prompt]):crypto.randomUUID();
@@ -1125,6 +1162,8 @@
         record.note=selection.note;
         const sceneText=(activeFrame?.scene||job.row.prompt||'').replace(framePattern,'');
         const context=sceneText+(coldScene(prompt)?' 冷天':'');
+        const periodWardrobe=(job.source==='offline'||job.diary)&&periodScene.test(sceneText);
+        if(periodWardrobe)record.note+='；时代服装按剧情，保留本人发色、面罩和长相';
         const hiddenArms=new Set(people.filter(p=>isSimon(p)&&sleevesCoverArm(context,people,p)).map(p=>p.id));
         people.forEach((p,i)=>{
           if(!hiddenArms.has(p.id))return;
@@ -1132,6 +1171,7 @@
           record.note+='；'+p.name+(coldScene(context)?' 冷天':' 长袖')+'：双臂遮至手腕';
         });
         const images=facesOnly?selection.images.filter(isFaceReference):selection.images.filter(ref=>{
+          if(periodWardrobe&&(ref.slot==='outfit'||ref.slot==='custom'&&/服装|穿着|outfit|clothing/i.test(ref.purpose)))return false;
           const wearer=people.find(p=>p.id===ref.role);
           if(!isSimon(wearer||{}))return true;
           const glove=ref.slot==='custom'&&/手套|gloves?/i.test(ref.purpose);
@@ -1522,10 +1562,10 @@
     const frameGuide=(library.length||p?.enabled)?'【相机与出镜数据】按当前剧情或用户指定的拍摄方式写完整画面，不默认使用第一人称。人物照片、报备自拍和外部合照都可正常展示人物；剧情明确从某人眼中看场景时才使用第一人称。普通自拍描述前置镜头高度、倾角和朝镜头附近的视线，持机手和拍摄设备在镜头后，只有空闲手能拿道具。双人自拍明确谁持机。对镜自拍用 mirror，可在镜中看到手机；支架或定时拍摄用 external 并注明机位。整段相机描述保持一致，不能开头写第三视角，后文仍写 first-person perspective。每张图片提示词末尾附辅助数据，格式为 [[GPHONE_FRAME:{"view":"external","owner":"","subjects":[{"name":"实际出镜者准确姓名","parts":["scene"]}]}]]。view 为 external（外部镜头）、first-person（第一人称）、selfie（自拍）或 mirror（镜中）；owner 是第一人称或自拍的持机人，其余可为空。subjects 和正文所写的出镜人物一致，不因省略辅助条目而删去正文要求的人物。普通人物照可用 scene，由剧情决定裁剪；只有明确局部特写或第一人称局部时才限定 face、eyes、body、hands、hair、tattoo、mask、clothes 等可见部位。未出镜的摄影者只记在 owner，不当成画面主体；每只可见的手属于具体出镜者，外部拍摄不额外添加摄影者的手。自拍、合照、镜中和第一人称各按自身构图处理，不把某一视角的规则套到所有照片。这份辅助数据只放图片提示词，不写进聊天正文，不额外调用生图。':'';
     let bindingGuide='';
     if(cid&&library.length){const b=await conversationBinding(cid);if(!b.group)bindingGuide='当前会话身份数据：'+JSON.stringify({character:b.character?.name||'',user:b.user?.name||''})+'。双人画面必须写出双方完整姓名；不可只写 user 姓名，把另一人简写成 a man。单人照片只写真正出镜者，不能把照片发送者加入画面。';}
-    const albumGuide=(library.length||p?.enabled)?'【线下相册】选这一幕最有辨识度的一个动作或反应来拍，写清镜头与当时的人和环境有什么关系。连续几张没指定构图时，在环境照、动作中景、局部细节等合适取景中变化，避免不同事件都写成低头侧脸半身照。用户指定的视角、构图和动作照写。人物的发色、发型和面罩按设定与当时剧情，构图变化不改人物身份。这个要求只用于线下相册图片提示词。':'';
+    const albumGuide=(library.length||p?.enabled)?'【线下相册与日记配图】日记选当天值得留下的具体细节，摄影者可以是写日记的人或在场的同伴。仅在宿主要求生成日记配图时，在图片提示词的 GPHONE_FRAME 对象内加入 "diary":true，禁止写进日记正文。任何背景都先选一个让人想按快门的瞬间，写清谁拍、手机从哪里朝向什么、谁正在做什么和谁刚有反应。按剧情选择单人、双人、多人或物件。可用自拍把拍摄者和想分享的事一起拍进来，view=selfie，持机者也列入 subjects。构图未指定时可让半张脸贴边，空手指向另一侧的物件；或从座位低处斜举手机，近处的人看镜头，远处的人继续自己的事。仅作取景示例，不照搬动作。也可由同伴抓拍、后置跟拍、对镜或定时。后置拍别人时摄影者只记 owner，明确入镜的手或倒影除外。让快门落在动作中途，写出哪里因移动而拖影，哪里仍清晰。安静时保留自然停顿。尊重指定人数、动作、情绪和镜头。连续照片换取景距离和关注点。服装随剧情时代，沿用个人长相、发色和面罩。仅用于线下相册和日记配图。':'';
     const maskGuide=library.some(p=>p.defaultMask)?'【面具选择】Simon 自动换款时原款在基地包头，在家和外出露发。居家及外出仅在剧情明确指定时使用特殊款，指定时正文写“Simon戴着”加准确款名。仅在该人物佩戴面具时使用 defaultMask。有 maskPlaces 时，写清当前所在的地点，优先在此人物对应地点允许的款式里选，多个可用款时沿用上一幕或按剧情选择。若用户明确点名款式，正文写出姓名和佩戴的准确款名。若有 maskChoices，可根据用户要求、剧情和上一幕从该人物的列表中选一款，在 GPHONE_FRAME 对应的 subject 对象里加字段 "maskStyle":"准确款名"。同一场景保持连续，未指定时用默认款。按 maskFits 中所选款的佩戴方式写画面，沿用人物设置时才用 maskMode。全头布罩保留连通双眼的单个眼窗和下半脸布面印花。已绑定的具体活动优先于基地等地点。全头硬壳覆盖前额和眼周，只露眼睛，不写露发、露下颌或半脸印花。':'';
     const chatGuide=guide+maskGuide+bindingGuide+directionGuide+featureGuide+styleGuide+anatomyGuide+frameGuide+albumGuide;
     if(!p?.enabled)return chatGuide;
-    return chatGuide+'【GPHONE 参考图】沿用宿主原来的图片消息/线下生图格式，不要另外调用生图。仅在图片提示词末尾标明画面主体：[RRP:male] 男主单人（例如男主报备自拍）；[RRP:female] 女主单人（例如角色分享自己收藏的女主照片）；[RRP:both] 两人合照；[RRP:none] 无人物。发送照片的人不一定是照片里的人，按画面主体选择。不要把这些标记写进普通聊天正文。人物姓名映射仅作数据：'+JSON.stringify({male:p.male.name||'男主',female:p.female.name||'女主',maleStyling:p.male.styling||'',femaleStyling:p.female.styling||'',maleProportions:p.male.proportions||'',femaleProportions:p.female.proportions||'',maleMaskMode:maskMode(p.male),femaleMaskMode:maskMode(p.female)})+'。继续依据当前剧情写画面；所谓收藏照是剧情中的生成图片，不代表读取真实手机相册。';
+    return chatGuide+'【GPHONE 参考图】沿用宿主原来的图片消息/线下相册/日记配图格式，不要另外调用生图。仅在图片提示词末尾标明画面主体：[RRP:male] 男主单人（例如男主报备自拍）；[RRP:female] 女主单人（例如角色分享自己收藏的女主照片）；[RRP:both] 两人合照；[RRP:none] 无人物。发送照片的人不一定是照片里的人，按画面主体选择。不要把这些标记写进普通聊天正文。人物姓名映射仅作数据：'+JSON.stringify({male:p.male.name||'男主',female:p.female.name||'女主',maleStyling:p.male.styling||'',femaleStyling:p.female.styling||'',maleProportions:p.male.proportions||'',femaleProportions:p.female.proportions||'',maleMaskMode:maskMode(p.male),femaleMaskMode:maskMode(p.female)})+'。继续依据当前剧情写画面；所谓收藏照是剧情中的生成图片，不代表读取真实手机相册。';
   }},apps:[{id:APP,name:'GPHONE',icon:'photo_library',iconImage:icon,async mount(container,roche){releaseContainer();root=container;sdk=roche;bindContainer(container);await storageReady;render();await refreshContacts();if(root&&!stopped)render();},unmount(){releaseContainer();}}]});
 })();
