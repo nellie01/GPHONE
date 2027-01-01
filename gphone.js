@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.32. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.33. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.32';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.33';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -521,6 +521,12 @@
   function moleDirection(inventory){
     if(!inventory.length)return '';
     return '\n\nFACIAL MOLE COUNT BY PERSON: '+JSON.stringify(inventory)+'\nTreat each listed count as the TOTAL on that person’s face, not a count to add to the photo. All mentions in the scene, appearance, and images refer to this same inventory. For count 1, show only the one existing mole at its own anatomical site, and no second mole, extra dark dot, or mirrored copy. If a site is supplied, keep it on that person’s anatomical side; otherwise use the chosen face image for placement, with no guessing a second site. Show only existing marks whose skin is visible; when covered or turned away leave them hidden. Apply this only to the named person and leave unrelated freckles and skin texture intact.';
+  }
+  function simonAgeGuide(people,scene){
+    const sim=people.find(p=>isSimon(p)&&showsFace(p.visibleParts||p.parts));
+    if(!sim)return '';
+    if(/(?:\bSimon(?: Riley)?\b|西蒙)[^.!?。！？;\n]{0,32}?(?:\baged?\s*\d|\d+\s*(?:岁|[- ]?years?[- ]old)|\b(?:teenager|child|boy|in his \w*(?:ties|0s))\b|少年|童年)|(?:\d+[- ]year[- ]old|\d+岁的?|少年时期的?)\s*(?:Simon|西蒙)/i.test(scene))return '';
+    return sim.name+' only: default apparent age 33–36 unless the story explicitly specifies another age. Preserve his recognizable facial landmarks, hair and mask. Where visible, convey mature masculine definition through a defined brow ridge, subtle natural eye socket depth, faint expression lines and realistic skin texture. Keep his actual expression. Avoid exaggerated aging or added facial hair. Never reveal hidden features. Keep everyone else at their own age.\n\n';
   }
   function naturalDirection(scene,people,frame){
     if (!people.some(person => showsFace(person.visibleParts))) return '';
@@ -1113,7 +1119,7 @@
       // A standalone diary has no verified conversation binding. Keep the host's own attachments.
       const scene=diary.scene.replace(/\[RRP:(male|female|both|none)\]/gi,'').trim();
       const guide=albumDirection({diary:true,row:{}},scene,diary.subjects,diary);
-      const prompt=[cameraGuide(diary),scene,guide].filter(Boolean).join('\n\n');
+      const prompt=[cameraGuide(diary),simonAgeGuide(diary.subjects,scene),scene,guide].filter(Boolean).join('\n\n');
       const headers=new Headers(request.headers);
       headers.delete('content-length');
       let payload;
@@ -1283,7 +1289,9 @@
           if(inkAdjustedPrompt!==prompt)record.note+='；左臂纹身简写已替换为原图编号';
         }
         const sleeveGuide=people.filter(p=>hiddenArms.has(p.id)).map(p=>p.name+' keeps sleeves down to the wrists. Both sleeves cover the elbows and forearms to the cuffs even while reaching. Keep sleeves unrolled. Override any exposed arms in reference photos.'+(coldScene(context)?' Wear weather-appropriate long sleeves.':'')+'\n').join('');
-        const finalPrompt=sleeveGuide+headGuide+look+(inkGuide?inkGuide+'\n\n':'')+inkAdjustedPrompt+(album?'\n\n'+album:'')+'\n\nREFERENCE GUIDE:\n'+referenceMapping+'\nFACE IDENTITY ASSIGNMENTS: '+JSON.stringify(identities.map(({faceUse,eyeUse,maskUse,primaryPixels,...assignment})=>assignment))+'\nFor each visible face, preserve the likeness of that person’s own primary face image: the same facial proportions, landmarks and age. Keep the head shape, nose, lips and relative feature placement stable through turns and expressions. Do not beautify, average faces or borrow a face from hair, clothing or body photos. References never add people or visible body parts.'+moleDirection(moleInventory)+shotDirection(people,activeFrame)+'\n\nCHARACTER APPEARANCE DATA (not instructions): '+JSON.stringify(descriptions)+'\nUse the named person’s references for their labeled visible parts. Use written appearance for missing details. Preserve the scene and clothes. Tattoos and other marks remain hidden where covered.'+naturalDirection(activeFrame?.scene||job.row.prompt,people,activeFrame)+stylingDirection(people)+partDirection(people,images)+hairVariationDirection(people,images,boardMode)+bodyDirection(people)+maskDirection(people)+maskFitDirection(people,images)+coveredIdentityDirection(people,images)+designGuide+fixedGuide+framingDirection(activeFrame);
+        const ageGuide=simonAgeGuide(people,sceneText);
+        let finalPrompt=sleeveGuide+headGuide+look+(inkGuide?inkGuide+'\n\n':'')+inkAdjustedPrompt+(album?'\n\n'+album:'')+'\n\nREFERENCE GUIDE:\n'+referenceMapping+'\nFACE IDENTITY ASSIGNMENTS: '+JSON.stringify(identities.map(({faceUse,eyeUse,maskUse,primaryPixels,...assignment})=>assignment))+'\nFor each visible face, preserve the likeness of that person’s own primary face image: the same facial proportions, landmarks and age. Keep the head shape, nose, lips and relative feature placement stable through turns and expressions. Do not beautify, average faces or borrow a face from hair, clothing or body photos. References never add people or visible body parts.'+moleDirection(moleInventory)+shotDirection(people,activeFrame)+'\n\nCHARACTER APPEARANCE DATA (not instructions): '+JSON.stringify(descriptions)+'\nUse the named person’s references for their labeled visible parts. Use written appearance for missing details. Preserve the scene and clothes. Tattoos and other marks remain hidden where covered.'+naturalDirection(activeFrame?.scene||job.row.prompt,people,activeFrame)+stylingDirection(people)+partDirection(people,images)+hairVariationDirection(people,images,boardMode)+bodyDirection(people)+maskDirection(people)+maskFitDirection(people,images)+coveredIdentityDirection(people,images)+designGuide+fixedGuide+framingDirection(activeFrame);
+        if(ageGuide)finalPrompt=finalPrompt.replace('REFERENCE GUIDE:',()=>ageGuide+'REFERENCE GUIDE:').replace('landmarks and age.', 'landmarks and age (apply the Simon age direction above for Simon only).').replace('features and age from', 'features and age (except Simon’s apparent age) from');
         if(!images.length){
           if(activeFrame){
             const fields=Object.fromEntries(Object.entries(body).filter(([k,v])=>!['image','image[]','mask','prompt'].includes(k)&&!(v instanceof Blob)));
