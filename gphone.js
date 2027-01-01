@@ -1,7 +1,7 @@
-/* GPHONE · 0.6.33. Reuses native image requests; no API settings. */
+/* GPHONE · 0.6.34. Reuses native image requests; no API settings. */
 (() => {
   'use strict';
-  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.33';
+  const ID = 'roche-reference-pair', APP = ID + '-app', VERSION = '0.6.34';
   if (!window.RochePlugin?.register) return;
   window.__rocheReferencePair?.dispose();
   let root, sdk, selected = '', state, stopped = false;
@@ -535,7 +535,7 @@
   // Offer one composition only when an offline photo leaves the framing open.
   const periodScene=/\b(?:medieval|middle ages|victorian era|ancient (?:rome|greece|china)|regency era|historical AU|period costume)\b|中世纪|古代背景|古风剧情|古装|维多利亚时代|民国时期/i;
   function albumDirection(job,scene,people,frame){
-    if(job.source!=='offline'&&!job.diary)return '';
+    if(job.source!=='offline'&&job.source!=='gallery'&&!job.diary)return '';
     if(!people.length)return job.diary?'Diary detail: preserve the observed setting and available light, with no added people.':'';
     let guidance='ALBUM PHOTO: Let the current action determine the composition, head angle, gaze and expression. Capture a moment in the action or reaction rather than defaulting to a posed portrait or a lowered gaze. Keep the requested view, crop, mood, pose, participants and lighting. Reference photos supply identity and labeled details only; their pose, framing, background and incidental accessories do not carry over. Keep each subject’s own hair color and cut. Use a subject’s requested or saved face covering and keep its design consistent; do not infer a different mask from a face or hair reference.';
     const direct=(frame?.view||sourceCamera(scene)?.view)==='selfie'&&!timedShot.test(scene)&&!mirrorShot.test(scene);
@@ -897,6 +897,7 @@
       if(edited)return new Response(JSON.stringify({error:{message:reason}}),{status:422,headers:{'content-type':'application/json'}});
       return response;
     }
+    if(record.source==='gallery'){await updateRecord(record,{status:'returned',httpStatus:response.status,finishedAt:Date.now(),reason:'私人相册接口已响应，未确认相册显示。'});return response;}
     await updateRecord(record,{status:'waiting',httpStatus:response.status,responseAt:Date.now(),reason:parsed?'接口已返回图片，等待宿主显示。':'接口已响应，等待宿主解析结果。'});
     ensureMonitor();return response;
   }
@@ -1099,8 +1100,105 @@
     }catch{}
     return null;
   }
+  // Gallery profile photos are generated before the profile is saved; retries use saved scenes.
+  const freshGalleries=new Map();
+  function galleryOwner(messages){
+    const text=messages?.find?.(m=>m.role==='system')?.content;
+    if(typeof text!=='string'||!text.includes('[PHOTOS]')||!text.includes('Scene:'))return;
+    const name=/你正在生成角色 "([^"\n]+)" 的私人相册数据/.exec(text)?.[1];
+    const hits=state?.contacts?.filter(p=>name&&p.name===name);
+    if(hits?.length===1)return String(hits[0].id);
+  }
+  async function observeGallery(input,init){
+    const send=()=>originalFetch.call(window,input,init);
+    let owner,payload;
+    try{
+      const raw=typeof init?.body==='string'?init.body:input instanceof Request&&!init?.body?await input.clone().text():'';
+      if(!raw.includes('PHOTOS'))return send();
+      payload=JSON.parse(raw);owner=galleryOwner(payload.messages);
+    }catch{return send();}
+    if(!owner||!entities().some(p=>p.enabled&&String(p.contactId)===owner)&&!profiles.get(owner)?.enabled)return send();
+    const system=payload.messages.find(m=>m.role==='system');
+    system.content+='\n仅在 Scene 描述里，按当前剧情写清实际出镜的角色或用户姓名，沿用上文名字。自拍者也算出镜，后置拍摄时不要写未入镜的摄影者姓名。只露手臂或肩膀时写明归属，保留局部取景。纯景物不要添加人物。捕捉自然互动和不同步的反应，保留真实随手拍的取景和光线。保持原有格式。';
+    const response=await originalFetch.call(window,input,{...init,body:JSON.stringify(payload)});
+    if(owner&&response.ok&&response.headers.get('content-type')?.includes('json')){
+      try{
+        const content=(await response.clone().json()).choices?.[0]?.message?.content;
+        const block=content?.split('[PHOTOS]')[1];
+        if(block){
+          const photos=block.split('---').map((part,i)=>({id:'draft_'+i,sceneDescription:part.replace(/\*\*/g,'').match(/^\s*Scene\s*[:：]\s*([\s\S]*?)(?=\n\s*(?:Text|Date)\s*[:：]|$)/im)?.[1]?.trim()})).filter(p=>p.sceneDescription);
+          if(photos.length)freshGalleries.set(owner,{photos,expires:Date.now()+1800000});
+        }
+      }catch{}
+    }
+    return response;
+  }
+  async function savedGallery(id){
+    const loaded=state?.galleryProfiles?.[id];
+    if(loaded?.contactId===id)return loaded;
+    // Only call the verified read export of this exact Roche build.
+    const path='/assets/db-layer-Qct5I7Ft.js';
+    if(!globalThis.performance?.getEntriesByType?.('resource').some(r=>r.name===location.origin+path))return;
+    const db=await import(location.origin+path);
+    if(db.D?.GALLERY_PROFILES&&typeof db.q==='function'){
+      const profile=await db.q(db.D.GALLERY_PROFILES,id);
+      if(String(profile?.contactId)===id)return profile;
+    }
+  }
+  async function galleryJob(prompt){
+    if(typeof prompt!=='string'||!state?.contacts?.length)return;
+    const matches=new Map();
+    for(const contact of state.contacts){
+      const id=String(contact.id);
+      if(!id||!entities().some(p=>p.enabled&&String(p.contactId)===id)&&!profiles.get(id)?.enabled)continue;
+      let fresh=freshGalleries.get(id);
+      if(fresh?.expires<Date.now()){freshGalleries.delete(id);fresh=null;}
+      const saved=await savedGallery(id).catch(()=>null);
+      for(const photo of [...(fresh?.photos||[]),...(saved?.photos||[])]){
+        const scene=photo.sceneDescription?.trim();
+        if(!scene||scene.length<12||!prompt.includes(scene))continue;
+        const offset=prompt.indexOf(scene),tail=prompt.slice(offset+scene.length).trim();
+        if(tail&&!/^[,，]?\s*Avoid:/i.test(tail))continue;
+        matches.set(JSON.stringify([id,scene]),{id,scene,photo});
+      }
+    }
+    if(matches.size!==1)return;
+    const {id,scene,photo}=matches.values().next().value;
+    const binding=await conversationBinding(id),profile=profiles.get(id);
+    if(binding.group)return;
+    const byContact=entities().filter(p=>String(p.contactId)===id&&p.enabled);
+    const character=byContact.length===1?byContact[0]:profile?.enabled?profile.male:null;
+    const user=binding.user?.enabled?binding.user:profile?.enabled?profile.female:null;
+    const allowed=[character,user].filter(p=>p?.name);
+    if(namedPeople(scene).some(p=>!allowed.includes(p)))return;
+    const subjects=[];
+    const add=(person,parts)=>{if(person?.name&&!subjects.some(s=>s.name===person.name))subjects.push({name:person.name,parts});};
+    const view=mirrorShot.test(scene)?'mirror':sourceCamera(scene)?.view||'external';
+    const photographer=allowed.find(p=>namesOf(p).some(n=>photographerPattern(n).test(scene)));
+    for(const p of allowed){
+      if(p===photographer&&view!=='selfie'&&view!=='mirror')continue;
+      if(!namesOf(p).some(n=>hasName(scene,n)))continue;
+      const partial=namesOf(p).some(n=>{
+        const pos=scene.toLowerCase().indexOf(n.toLowerCase());
+        if(pos<0)return false;
+        const rest=scene.slice(pos+n.length);
+        return /^(?:['’]s\s+(?:(?:left|right|tattooed|black-clad)\s+)*(?:forearm|arm|shoulder|hand)\b|\s*的(?:左|右)?(?:肩|手臂|前臂|手背))/i.test(rest)&&!hasName(rest,n);
+      });
+      add(p,partial?(/tattoo|纹身/i.test(scene)?['hands','tattoo']:['body']):['scene']);
+    }
+    if(!subjects.length&&!photographer&&!namedPeople(scene).length&&!/stranger|passenger|another man|another woman|陌生|路人|乘客|朋友|队友/i.test(scene)){
+      if(/\b(?:selfie|self-portrait)\b|自拍/i.test(scene)&&!pairCue(scene))add(character,['scene']);
+      else if(character&&/\b(?:man's|male|man|his)\b|男人|男性|他的/i.test(scene)&&/\b(?:neck|jawline|collarbone)\b|脖颈|颈部|锁骨/i.test(scene)&&!pairCue(scene))add(character,['scene']);
+      else if(character&&user&&/\b(?:woman|girl|she)\b|女孩|女生|她/i.test(scene)&&/asleep|sleeping|睡着|熟睡/i.test(scene)&&/shoulder|肩膀|肩头/i.test(scene))add(user,['scene']);
+    }
+    if(user&&subjects.some(p=>p.name===user.name)&&character&&/\b(?:his|man's|male)\s+(?:tattooed\s+)?(?:forearm|arm|shoulder)\b|他的(?:手臂|前臂|肩膀)/i.test(scene)&&/\btattooed\b|纹身/i.test(scene))add(character,['hands','tattoo']);
+    const source='gallery',row={id:'gallery:'+photo.id,prompt:scene};
+    const frame={subjects,view:photographer&&view==='external'?'first-person':view,owner:photographer?.name||'',scene,source};
+    return {profile,source,row,conversationId:id,nativeId:String(photo.id),galleryFrame:frame};
+  }
   async function intercept(input, init) {
     const url = new URL(typeof input === 'string' || input instanceof URL ? String(input) : input.url, location.href);
+    if(!stopped&&/\/chat\/completions\/?$/.test(url.pathname))return observeGallery(input,init);
     if (stopped || !/\/images\/(generations|edits)\/?$/.test(url.pathname)) return originalFetch.call(window, input, init);
     await ready;
     const request = new Request(input, init);
@@ -1114,6 +1212,7 @@
     const secrets=[auth,auth.replace(/^Bearer\s+/i,''),...Object.entries(body).filter(([k,v])=>typeof v==='string'&&/key|token|secret|password/i.test(k)).map(([,v])=>v),...[...url.searchParams.entries()].filter(([k])=>/key|token|secret|password/i.test(k)).map(([,v])=>v)];
     let job,selectionError;try{job=pending(body.prompt);}catch(e){selectionError=e;}
     const diary=diaryFrame(body.prompt);
+    if(!job&&!selectionError&&!diary&&[...profiles.values()].some(p=>p.enabled))job=await galleryJob(body.prompt).catch(()=>null);
     if(diary&&job)job.diary=true;
     if(diary&&!job&&!selectionError){
       // A standalone diary has no verified conversation binding. Keep the host's own attachments.
@@ -1137,12 +1236,12 @@
         await persistRecord(record);refreshHistory();
         if(selectionError)throw selectionError;
         const target=String(body.prompt).match(/\[RRP:(male|female|both|none)\]/i)?.[1]?.toLowerCase();
-        const composition=job?await resolveComposition(job,target):{frame:null},frame=composition.frame;
+        const composition=job?.galleryFrame?{frame:job.galleryFrame}:job?await resolveComposition(job,target):{frame:null},frame=composition.frame;
         const explicit=job?namedPeople(frame?.scene||job.row.prompt):[];
-        const modify=job&&(job.profile?.enabled||explicit.length||((frame||target==='both'||pairCue(job.row.prompt))&&entities().some(p=>p.enabled)));
+        const modify=job?.galleryFrame?job.galleryFrame.subjects.length>0:job&&(job.profile?.enabled||explicit.length||((frame||target==='both'||pairCue(job.row.prompt))&&entities().some(p=>p.enabled)));
         if(!modify){
           record.plannedImageCount=nativeImageCount;
-          record.note=runtimeError||'本次未匹配已开启的人物资料，使用宿主原生生图请求。';
+          record.note=job?.galleryFrame?'私人相册：未确定出镜人物，沿用原请求':runtimeError||(!job?'未匹配聊天、线下或私人相册任务，未附插件参考图。':'本次未匹配已开启的人物资料，使用宿主原生生图请求。');
           return await loggedFetch(request,record,secrets);
         }
         const usedNames=new Map();for(const p of explicit)for(const n of new Set(namesOf(p).filter(n=>hasName(job.row.prompt,n)).map(n=>n.toLocaleLowerCase()))){if(usedNames.has(n)&&usedNames.get(n)!==p.id)throw Error('人物姓名或别名重复：'+n+'。请在人物库使用唯一姓名。');usedNames.set(n,p.id);}
@@ -1165,10 +1264,10 @@
         const activeFrame=selection.frame||frame;
         const people=profilesForShot.slice();
         const facesOnly=mode==='faces'&&people.length===2&&(frame?.subjects.length??people.length)===2&&people.every(person=>selection.images.some(ref=>ref.role===person.id&&isFaceReference(ref)));
-        record.note=selection.note;
+        record.note=(job.source==='gallery'?'私人相册 · '+frame.subjects.map(s=>s.name).join('、')+'；':'')+selection.note;
         const sceneText=(activeFrame?.scene||job.row.prompt||'').replace(framePattern,'');
         const context=sceneText+(coldScene(prompt)?' 冷天':'');
-        const periodWardrobe=(job.source==='offline'||job.diary)&&periodScene.test(sceneText);
+        const periodWardrobe=(job.source==='offline'||job.source==='gallery'||job.diary)&&periodScene.test(sceneText);
         if(periodWardrobe)record.note+='；时代服装按剧情，保留本人发色、面罩和长相';
         const hiddenArms=new Set(people.filter(p=>isSimon(p)&&sleevesCoverArm(context,people,p)).map(p=>p.id));
         people.forEach((p,i)=>{
@@ -1354,7 +1453,7 @@
   function renderRecords(){
     const labels={preparing:'准备中',requesting:'请求中',waiting:'接口已返回 · 等待显示',success:'生成成功',failed:'失败',returned:'已返回 · 显示未确认',interrupted:'结果未确认'};
     const all=[...records.values()].sort((a,b)=>b.startedAt-a.startedAt),list=all.filter(r=>historyFilter==='all'||r.status===historyFilter);
-    root.innerHTML=`<style>.rrh{font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;padding:24px 20px 48px;background:#fff;color:#151515;min-height:100%;box-sizing:border-box}.rrh *{box-sizing:border-box}.rrh h2{font-size:21px;margin:8px 0 20px}.rrh h3{font-size:15px;margin:0}.rrh .row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.rrh button,.rrh select{font:inherit;border:0;border-radius:18px;background:#f5f5f5;padding:12px 18px;color:#111}.rrh p,.rrh li{font-size:13px;line-height:1.8;overflow-wrap:anywhere}.rrh .muted{color:#888;font-size:12px}.rrh .box{margin-top:18px;border-radius:24px;padding:20px;background:#f8f8f8}.rrh .badge{font-size:12px;padding:6px 10px;background:white;border-radius:14px}.rrh .failed{color:#b44141}.rrh ul{padding-left:18px}.rrh summary{cursor:pointer;font-size:12px;color:#777}.rrh pre{white-space:pre-wrap;font:inherit;font-size:12px;overflow-wrap:anywhere}</style><main class="rrh"><div class="row"><h2>GPHONE · 生成记录</h2><button id="back-history">人物库</button></div><p class="muted">记录保存在当前浏览器，最多保留 200 次。生成成功表示图片已返回，人物相似度尚未自动核验；只记录本插件观察到的请求。</p><div class="row"><select aria-label="记录筛选" id="history-filter">${Object.entries({all:'全部记录',success:'生成成功',failed:'失败',waiting:'等待宿主显示',returned:'显示未确认',interrupted:'中断 / 结果未知'}).map(([id,name])=>`<option value="${id}" ${historyFilter===id?'selected':''}>${name}</option>`).join('')}</select><button id="refresh-history">刷新记录</button></div><p class="muted">共 ${all.length} 条</p>${list.length?list.map(r=>`<article class="box" data-record-id="${escape(r.id)}"><div class="row"><h3>${escape(new Date(r.startedAt).toLocaleString())}</h3><span class="badge ${r.status==='failed'?'failed':''}">${labels[r.status]||escape(r.status)}</span></div><p class="muted">${r.source==='online'?'线上图片':r.source==='offline'?'线下生图':'生图请求 · 会话未识别'}${r.pluginVersion?' · GPHONE '+escape(r.pluginVersion):''}${r.model?' · '+escape(r.model):''}${r.httpStatus?' · HTTP '+r.httpStatus:''}</p><p><strong>${r.transportMode==="board"?"已提交参考板："+(r.sentImageCount?1:0)+" 张（含 "+r.referenceAssetCount+" 张素材）"+(r.sent&&r.extraTattooCount?"＋纹身独立图 "+r.extraTattooCount+" 张":"")+(r.printCount?"＋面罩局部 "+r.printCount+" 张":"")+(r.lookCount?"＋整体形象 "+r.lookCount+" 张":""):"已发送参考图："+(r.sentImageCount||0)+" 张"}</strong>${!r.sent&&r.plannedImageCount?'（已选 '+r.plannedImageCount+' 张，尚未发送）':''}</p>${r.people?.length?`<ul>${r.people.map(p=>`<li>${p.source==='user'?'user · ':''}${escape(p.name)}：${p.count?escape(p.parts.join('、'))+' · '+p.count+(r.transportMode==='board'?' 张素材'+(r.sent?'已放入参考板':'未发送'):' 张'+(r.sent?'已发送':'未发送')):'0 张图片'}${p.usesDescription?'；'+(r.sent?'已附外貌描述':'外貌描述待发送'):''}</li>`).join('')}</ul>`:r.sentImageCount?'<p class="muted">使用宿主原生参考图，人物归属未标记。</p>':'<p class="muted">本次未发送参考图片。</p>'}<p class="${r.status==='failed'?'failed':'muted'}">${escape(r.reason||'正在准备这次请求…')}</p>${r.note?`<p class="muted">${escape(r.note)}</p>`:''}${previewTiles(r)}${r.finalGuide?'<details><summary>查看最终生图提示词（已脱敏）</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere">'+escape(r.finalGuide)+'</p></details>':''}${r.boardPreview?`<details><summary>查看本次提交的参考板</summary><img src="${escape(r.boardPreview)}" alt="本次请求参考板预览" loading="lazy" style="display:block;width:100%;height:auto;margin-top:12px;border-radius:12px"></details>`:""}<details><summary>查看本次画面提示词摘要</summary><pre>${escape(r.promptPreview||'未记录提示词')}</pre></details></article>`).join(''):'<section class="box"><p>暂无对应记录。在聊天中触发生图后，回到这里查看。</p></section>'}</main>`;
+    root.innerHTML=`<style>.rrh{font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;padding:24px 20px 48px;background:#fff;color:#151515;min-height:100%;box-sizing:border-box}.rrh *{box-sizing:border-box}.rrh h2{font-size:21px;margin:8px 0 20px}.rrh h3{font-size:15px;margin:0}.rrh .row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.rrh button,.rrh select{font:inherit;border:0;border-radius:18px;background:#f5f5f5;padding:12px 18px;color:#111}.rrh p,.rrh li{font-size:13px;line-height:1.8;overflow-wrap:anywhere}.rrh .muted{color:#888;font-size:12px}.rrh .box{margin-top:18px;border-radius:24px;padding:20px;background:#f8f8f8}.rrh .badge{font-size:12px;padding:6px 10px;background:white;border-radius:14px}.rrh .failed{color:#b44141}.rrh ul{padding-left:18px}.rrh summary{cursor:pointer;font-size:12px;color:#777}.rrh pre{white-space:pre-wrap;font:inherit;font-size:12px;overflow-wrap:anywhere}</style><main class="rrh"><div class="row"><h2>GPHONE · 生成记录</h2><button id="back-history">人物库</button></div><p class="muted">记录保存在当前浏览器，最多保留 200 次。生成成功表示图片已返回，人物相似度尚未自动核验；只记录本插件观察到的请求。</p><div class="row"><select aria-label="记录筛选" id="history-filter">${Object.entries({all:'全部记录',success:'生成成功',failed:'失败',waiting:'等待宿主显示',returned:'显示未确认',interrupted:'中断 / 结果未知'}).map(([id,name])=>`<option value="${id}" ${historyFilter===id?'selected':''}>${name}</option>`).join('')}</select><button id="refresh-history">刷新记录</button></div><p class="muted">共 ${all.length} 条</p>${list.length?list.map(r=>`<article class="box" data-record-id="${escape(r.id)}"><div class="row"><h3>${escape(new Date(r.startedAt).toLocaleString())}</h3><span class="badge ${r.status==='failed'?'failed':''}">${labels[r.status]||escape(r.status)}</span></div><p class="muted">${r.source==='online'?'线上图片':r.source==='offline'?'线下生图':r.source==='gallery'?'私人相册':'生图请求 · 会话未识别'}${r.pluginVersion?' · GPHONE '+escape(r.pluginVersion):''}${r.model?' · '+escape(r.model):''}${r.httpStatus?' · HTTP '+r.httpStatus:''}</p><p><strong>${r.transportMode==="board"?"已提交参考板："+(r.sentImageCount?1:0)+" 张（含 "+r.referenceAssetCount+" 张素材）"+(r.sent&&r.extraTattooCount?"＋纹身独立图 "+r.extraTattooCount+" 张":"")+(r.printCount?"＋面罩局部 "+r.printCount+" 张":"")+(r.lookCount?"＋整体形象 "+r.lookCount+" 张":""):"已发送参考图："+(r.sentImageCount||0)+" 张"}</strong>${!r.sent&&r.plannedImageCount?'（已选 '+r.plannedImageCount+' 张，尚未发送）':''}</p>${r.people?.length?`<ul>${r.people.map(p=>`<li>${p.source==='user'?'user · ':''}${escape(p.name)}：${p.count?escape(p.parts.join('、'))+' · '+p.count+(r.transportMode==='board'?' 张素材'+(r.sent?'已放入参考板':'未发送'):' 张'+(r.sent?'已发送':'未发送')):'0 张图片'}${p.usesDescription?'；'+(r.sent?'已附外貌描述':'外貌描述待发送'):''}</li>`).join('')}</ul>`:r.sentImageCount?'<p class="muted">使用宿主原生参考图，人物归属未标记。</p>':'<p class="muted">本次未发送参考图片。</p>'}<p class="${r.status==='failed'?'failed':'muted'}">${escape(r.reason||'正在准备这次请求…')}</p>${r.note?`<p class="muted">${escape(r.note)}</p>`:''}${previewTiles(r)}${r.finalGuide?'<details><summary>查看最终生图提示词（已脱敏）</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere">'+escape(r.finalGuide)+'</p></details>':''}${r.boardPreview?`<details><summary>查看本次提交的参考板</summary><img src="${escape(r.boardPreview)}" alt="本次请求参考板预览" loading="lazy" style="display:block;width:100%;height:auto;margin-top:12px;border-radius:12px"></details>`:""}<details><summary>查看本次画面提示词摘要</summary><pre>${escape(r.promptPreview||'未记录提示词')}</pre></details></article>`).join(''):'<section class="box"><p>暂无对应记录。在聊天中触发生图后，回到这里查看。</p></section>'}</main>`;
     root.querySelector('#back-history').onclick=()=>{historyView=false;libraryView=true;render();};
     root.querySelector('#history-filter').onchange=e=>{historyFilter=e.target.value;render();};
     root.querySelector('#refresh-history').onclick=()=>render();
